@@ -64,7 +64,9 @@ def smoothstep(e0, e1, x):
 
 
 # ── 돌 ──────────────────────────────────────────────────
-SHAPE = dict(a=0.47, b=0.42, p=2.6, wobble=[(2, 0.025, 0.6), (3, 0.018, 1.9)], tilt=-6)  # 'smooth' 확정
+# 'smooth' 모양. 2026-12-14 캔버스를 최대한 채우도록 키움 (a 0.47→0.483, b 0.42→0.476):
+# 256px 기준 여백 좌·우 약 1~1.5px, 위 약 3px, 아래 약 6px(그림자 자리)
+SHAPE = dict(a=0.483, b=0.476, p=2.6, wobble=[(2, 0.025, 0.6), (3, 0.018, 1.9)], tilt=-6, cx=0.006, cy=-0.009)
 
 STONE = ('#B3AFA6', '#615D56')  # 모든 앱 공통 (밝은 쪽, 어두운 쪽)
 
@@ -80,7 +82,8 @@ def pebble_depth(n, scale=1.0):
     y, x = np.mgrid[0:n, 0:n].astype(np.float32)
     c = (n - 1) / 2
     t = math.radians(s['tilt'])
-    dx, dy = (x - c) / n, (y - c) / n
+    # cx, cy: 돌 중심 이동(캔버스 비율). 기울기·울퉁불퉁함 때문에 한쪽으로 쏠린 여백을 맞춘다
+    dx, dy = (x - c) / n - s.get('cx', 0.0), (y - c) / n - s.get('cy', 0.0)
     u = dx * math.cos(t) + dy * math.sin(t)
     v = -dx * math.sin(t) + dy * math.cos(t)
     th = np.arctan2(v, u)
@@ -135,6 +138,9 @@ STROKES = [
     (0.200, 0.110, -0.32, 0.31, 0.97, False),
 ]
 STROKE_TILT = -18  # 음수 = 오른쪽 위로 올라감
+# 돌은 그대로 두고 붓 칠·기호만 키우는 배율 (1.0 = 처음 확정 크기). 작은 크기 전용 기호 표는 따로 맞춘다.
+PAINT_SCALE = 1.42  # 2026-12-14: 돌을 키운 뒤 기호가 칠 밖으로 나가지 않는 최대치
+GLYPH_SCALE = 1.55
 BRUSH = dict(
     streak=0.30,   # 붓털 결 명암 (불투명도)
     dry=1.0,       # 마른 붓 갈라짐 세기
@@ -155,6 +161,8 @@ def paint_alpha(n, size, depth):
     shade_sum = np.zeros((n, n), np.float32)
     a_sum = np.zeros((n, n), np.float32)
     for i, (vc, hw, u0, u1, op, rev) in enumerate(STROKES):
+        k = PAINT_SCALE
+        vc, hw, u0, u1 = vc * k, hw * k, u0 * k, u1 * k
         L = u1 - u0
         pos = (u1 - u) if rev else (u - u0)  # 붓이 지나간 거리
         s = pos / L
@@ -197,17 +205,18 @@ def paint_alpha(n, size, depth):
 
 
 # ── 기호 ────────────────────────────────────────────────
-def glyph_capture(img, size, accent):
+def glyph_capture(img, size, accent, k=1.0):
     """흰 뷰파인더 모서리 4개 + 메인 컬러 녹화 점"""
     n = img.width
     d = ImageDraw.Draw(img)
-    small = {16: (3, 2, 4, 4), 20: (4, 2, 5, 6), 24: (5, 2, 6, 6)}
+    small = {16: (2, 2, 4, 4), 20: (3, 2, 5, 6), 24: (3, 2, 6, 8)}
     if size in small:
         m, sw, a, dot = small[size]
         cap = 0
     else:
-        m, sw, a = round(size * 0.285), max(2, round(size * 0.065)), round(size * 0.17)
-        dot = 2 * round(size * 0.105)
+        # k: 기호 배율. 가운데에서 바깥 모서리까지 0.215 → 0.215k
+        m, sw, a = round(size * (0.5 - 0.215 * k)), max(2, round(size * 0.065 * k)), round(size * 0.17 * k)
+        dot = 2 * round(size * 0.105 * k)
         cap = sw * SS / 2
     m, sw, a = m * SS, sw * SS, a * SS
     white = (255, 255, 255, 255)
@@ -219,7 +228,7 @@ def glyph_capture(img, size, accent):
         y0, y1 = sorted([cy, cy + dy * a])
         d.rounded_rectangle((x0, y0, x1 - 1, y1 - 1), radius=cap, fill=white)
     r = dot * SS / 2
-    ring = 0 if size in small else max(1, round(size * 0.028)) * SS
+    ring = 0 if size in small else max(1, round(size * 0.028 * k)) * SS
     c = n / 2
     if ring:
         d.ellipse((c - r - ring, c - r - ring, c + r + ring, c + r + ring), fill=white)
@@ -227,10 +236,10 @@ def glyph_capture(img, size, accent):
 
 
 # 작은 크기 지구본: (지름, 테두리, 경선 두께, 적도 두께, 경선 타원 반폭) — 최종 px, 픽셀 경계에 맞춘다
-SMALL_BROWSER = {16: (10, 1, 1, 2, 2), 20: (12, 1, 1, 2, 3), 24: (14, 2, 1, 2, 3), 32: (18, 2, 2, 2, 4)}
+SMALL_BROWSER = {16: (12, 1, 1, 2, 3), 20: (16, 1, 1, 2, 4), 24: (18, 2, 1, 2, 4), 32: (24, 2, 2, 2, 5)}
 
 
-def glyph_browser(img, size, accent):
+def glyph_browser(img, size, accent, k=1.0):
     """흰 지구본 + 메인 컬러 적도. 32px 이하는 픽셀 격자용(가는 원 + 세로 타원 경선 + 테두리 안쪽에서 끝나는 적도)"""
     if size in SMALL_BROWSER:
         box, rw, mw, eh, mx = SMALL_BROWSER[size]
@@ -246,8 +255,8 @@ def glyph_browser(img, size, accent):
         return
     n = img.width
     d = ImageDraw.Draw(img)
-    sw = (2 if size <= 24 else max(2, round(size * 0.06))) * SS
-    R = n * (0.24 if size > 24 else 0.31)
+    sw = (2 if size <= 24 else max(2, round(size * 0.06 * k))) * SS
+    R = n * (0.24 * k if size > 24 else 0.31)
     c = n / 2
     white = (255, 255, 255, 255)
     d.ellipse((c - R, c - R, c + R, c + R), outline=white, width=sw)
@@ -257,13 +266,128 @@ def glyph_browser(img, size, accent):
                 fill=tuple(int(v) for v in hex_rgb(accent)) + (255,))
 
 
-GLYPHS = {'capture': glyph_capture, 'browser': glyph_browser}
+def rgba(hexcol):
+    return tuple(int(v) for v in hex_rgb(hexcol)) + (255,)
+
+
+def rounded_poly(d, pts, r, fill):
+    """꼭짓점을 r만큼 둥글린 채운 다각형 (안쪽으로 r 줄인 다각형 + 두께 2r 테두리)"""
+    cx = sum(p[0] for p in pts) / len(pts)
+    cy = sum(p[1] for p in pts) / len(pts)
+    inner = []
+    for x, y in pts:
+        dx, dy = cx - x, cy - y
+        dist = math.hypot(dx, dy) or 1
+        k = min(r * 2.0, dist * 0.5) / dist  # 꼭짓점을 중심 쪽으로 당겨 둥글린 만큼 크기를 맞춘다
+        inner.append((x + dx * k, y + dy * k))
+    d.polygon(inner, fill=fill)
+    d.line(inner + [inner[0]], fill=fill, width=max(1, int(2 * r)), joint='curve')
+    for x, y in inner:
+        d.ellipse((x - r, y - r, x + r, y + r), fill=fill)
+
+
+# 작은 크기 재생기: (기호 정사각형 한 변, 재생바 두께) — 최종 px
+SMALL_PLAYER = {16: (12, 2), 20: (14, 2), 24: (18, 2)}
+
+
+def glyph_player(img, size, accent, k=1.0):
+    """흰 재생 삼각형 + 아래 재생바(흰 줄 위에 메인 컬러로 재생한 만큼과 손잡이)"""
+    n = img.width
+    d = ImageDraw.Draw(img)
+    white = (255, 255, 255, 255)
+    acc = rgba(accent)
+    if size in SMALL_PLAYER:
+        box, bt = SMALL_PLAYER[size]
+        P = lambda v: v * SS
+        x0 = y0 = (size - box) // 2
+        th = box - bt - 2 if box - bt - 2 > 0 else box - bt  # 삼각형 높이 (재생바와 1px 이상 띄움)
+        th -= th % 2
+        left, right = x0 + round(box * 0.22), x0 + round(box * 0.86)
+        d.polygon([(P(left), P(y0)), (P(left), P(y0 + th)), (P(right), P(y0 + th / 2))], fill=white)
+        by = y0 + box - bt
+        d.rectangle((P(x0), P(by), P(x0 + box) - 1, P(by + bt) - 1), fill=white)
+        d.rectangle((P(x0), P(by), P(x0 + round(box * 0.45)) - 1, P(by + bt) - 1), fill=acc)
+        return
+    h = 0.215 * k * n  # 가운데에서 기호 바깥까지
+    c = n / 2
+    sw = max(2, round(size * 0.065 * k)) * SS
+    # 삼각형: 위쪽에 크게, 시각 중심을 맞추려고 오른쪽 꼭짓점을 조금 더 뺀다
+    top, bot = c - h, c + 0.38 * h
+    mid = (top + bot) / 2
+    rounded_poly(d, [(c - 0.48 * h, top), (c - 0.48 * h, bot), (c + 0.70 * h, mid)], r=0.09 * h, fill=white)
+    # 재생바: 선 굵기는 다른 기호의 절반 남짓, 손잡이는 바보다 조금 크게
+    bt = sw * 0.55
+    by = c + 0.84 * h
+    d.rounded_rectangle((c - h, by - bt / 2, c + h, by + bt / 2), radius=bt / 2, fill=white)
+    kx = c - 0.15 * h
+    d.rounded_rectangle((c - h, by - bt / 2, kx, by + bt / 2), radius=bt / 2, fill=acc)
+    kr = bt * 1.25
+    ring = max(1, round(size * 0.016 * k)) * SS
+    d.ellipse((kx - kr - ring, by - kr - ring, kx + kr + ring, by + kr + ring), fill=white)
+    d.ellipse((kx - kr, by - kr, kx + kr, by + kr), fill=acc)
+
+
+# 작은 크기 압축: (상자 폭, 상자 높이, 테두리, 손잡이 폭, 손잡이 높이) — 최종 px
+SMALL_ZIP = {16: (10, 12, 1, 4, 4), 20: (12, 14, 1, 4, 5), 24: (14, 18, 2, 6, 6)}
+
+
+def glyph_zip(img, size, accent, k=1.0):
+    """흰 상자 테두리 + 가운데 지퍼 이빨 + 메인 컬러 지퍼 손잡이"""
+    n = img.width
+    d = ImageDraw.Draw(img)
+    white = (255, 255, 255, 255)
+    acc = rgba(accent)
+    if size in SMALL_ZIP:
+        bw, bh, rw, tw, tth = SMALL_ZIP[size]
+        P = lambda v: v * SS
+        x0, y0 = (size - bw) // 2, (size - bh) // 2
+        d.rectangle((P(x0), P(y0), P(x0 + bw) - 1, P(y0 + bh) - 1), outline=white, width=P(rw))
+        cx = x0 + bw // 2
+        # 이빨: 1px 줄을 좌우 번갈아
+        tooth_end = y0 + bh // 2 - 1
+        for i, y in enumerate(range(y0 + rw, tooth_end)):
+            if i % 2 == 0:
+                d.rectangle((P(cx - 2), P(y), P(cx) - 1, P(y + 1) - 1), fill=white)
+            else:
+                d.rectangle((P(cx), P(y), P(cx + 2) - 1, P(y + 1) - 1), fill=white)
+        ty = tooth_end
+        d.rectangle((P(cx - tw // 2), P(ty), P(cx + tw // 2) - 1, P(ty + tth) - 1), fill=acc)
+        return
+    h = 0.215 * k * n
+    c = n / 2
+    sw = max(2, round(size * 0.060 * k)) * SS
+    bw = 0.86 * h  # 상자 반폭 (살짝 세로로 긴 상자)
+    d.rounded_rectangle((c - bw, c - h, c + bw, c + h), radius=0.20 * h, outline=white, width=sw)
+    # 지퍼 이빨: 위 테두리에서 가운데까지 좌우 번갈아 맞물리게 (빈틈 없이 지그재그)
+    tw = 0.20 * h
+    end = c + 0.02 * h
+    y = c - h + sw * 0.5
+    steps = 9
+    tooth_h = (end - y) / steps
+    for i in range(steps):
+        x0, x1 = (c - tw, c + 0.03 * h) if i % 2 == 0 else (c - 0.03 * h, c + tw)
+        d.rounded_rectangle((x0, y + tooth_h * 0.12, x1, y + tooth_h * 0.88), radius=tooth_h * 0.3, fill=white)
+        y += tooth_h
+    # 손잡이 (메인 컬러) + 구멍
+    pw, ph = 0.22 * h, 0.60 * h
+    ty = end
+    d.rounded_rectangle((c - pw, ty, c + pw, ty + ph), radius=pw * 0.7, fill=acc)
+    hole_w, hole_h = pw * 0.38, ph * 0.30
+    hy = ty + ph * 0.55
+    d.rounded_rectangle((c - hole_w, hy, c + hole_w, hy + hole_h), radius=hole_w, fill=white)
+
+
+GLYPHS = {'capture': glyph_capture, 'browser': glyph_browser, 'player': glyph_player, 'zip': glyph_zip}
 
 # 앱별 (바탕색, 메인 컬러)
 APPS = {
     'capture': ('#3B37B5', '#FF5A5F'),
     'browser': ('#0F7A70', '#FFC23D'),
+    'player': ('#9A2C4A', '#4FD8E8'),
+    'zip': ('#4A6B2A', '#FF9A3C'),
 }
+# 기호 모양마다 같은 배율에서 무게가 달라 보여서 눈으로 맞춘 보정 (원형은 꽉 차 보인다)
+GLYPH_WEIGHT = {'browser': 0.93}
 
 
 def draw(size, glyph='capture', bg=None, accent=None, texture='rough', paint=True):
@@ -271,7 +395,7 @@ def draw(size, glyph='capture', bg=None, accent=None, texture='rough', paint=Tru
     accent = accent or APPS[glyph][1]
     n = size * SS
     small = size <= 24
-    depth = pebble_depth(n, 1.06 if small else 1.0)
+    depth = pebble_depth(n)
     inside = (depth <= 1.0).astype(np.float32)
     stone, lit = stone_layer(n, size, depth, TEXTURES[texture])
     rgb = stone
@@ -287,16 +411,16 @@ def draw(size, glyph='capture', bg=None, accent=None, texture='rough', paint=Tru
     img_np = np.concatenate([np.clip(rgb, 0, 255), inside[..., None] * 255], 2).round().astype(np.uint8)
     img = Image.fromarray(img_np, 'RGBA')
     if size >= 48:
-        # 바닥 그림자
+        # 바닥 그림자 (돌이 캔버스를 거의 채우므로 아래 여백 안에 들어가게 짧고 좁게)
         from PIL import ImageFilter
         shadow = Image.new('RGBA', (n, n), (0, 0, 0, 0))
         shadow.putalpha(img.getchannel('A').point(lambda v: v * 0.30))
-        shadow = shadow.transform((n, n), Image.AFFINE, (1, 0, 0, 0, 1, -n * 0.025)).filter(ImageFilter.GaussianBlur(n * 0.02))
+        shadow = shadow.transform((n, n), Image.AFFINE, (1, 0, 0, 0, 1, -n * 0.012)).filter(ImageFilter.GaussianBlur(n * 0.010))
         base = Image.new('RGBA', (n, n), (0, 0, 0, 0))
         base.alpha_composite(shadow)
         base.alpha_composite(img)
         img = base
-    GLYPHS[glyph](img, size, accent)
+    GLYPHS[glyph](img, size, accent, GLYPH_SCALE * GLYPH_WEIGHT.get(glyph, 1.0))
     return img.resize((size, size), Image.LANCZOS)
 
 
