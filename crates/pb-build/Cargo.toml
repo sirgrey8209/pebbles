@@ -1,0 +1,7 @@
+[package]
+name = "pb-build"
+version = "0.1.0"
+edition = "2024"
+description = "pebbles 앱 공용 build.rs 도우미: 아이콘·버전 정보·매니페스트를 exe에 넣는다"
+
+[dependencies]

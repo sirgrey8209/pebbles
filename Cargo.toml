@@ -1,0 +1,11 @@
+[workspace]
+resolver = "3"
+members = ["apps/*", "crates/*"]
+
+# 워크스페이스에서는 멤버 크레이트의 [profile]이 무시되므로 여기 한 곳에 둔다.
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

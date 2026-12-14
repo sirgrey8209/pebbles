@@ -1,0 +1,22 @@
+[package]
+name = "pb-browser"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+webview2-com = "0.39.1"
+# webview2-com이 쓰는 windows 버전(0.62)과 맞춰서 windows 크레이트가 두 벌 링크되지 않게 한다.
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+pb-build = { path = "../../crates/pb-build" }
