@@ -286,95 +286,84 @@ def rounded_poly(d, pts, r, fill):
         d.ellipse((x - r, y - r, x + r, y + r), fill=fill)
 
 
-# 작은 크기 재생기: (기호 정사각형 한 변, 재생바 두께) — 최종 px
-SMALL_PLAYER = {16: (12, 2), 20: (14, 2), 24: (18, 2)}
+# 작은 크기 빨리감기: (기호 정사각형 한 변, 삼각형 높이, 가로선 두께) — 최종 px
+SMALL_PLAYER = {16: (12, 8, 2), 20: (14, 10, 2), 24: (18, 12, 2)}
 
 
 def glyph_player(img, size, accent, k=1.0):
-    """흰 재생 삼각형 + 아래 재생바(흰 줄 위에 메인 컬러로 재생한 만큼과 손잡이)"""
+    """흰 빨리감기(삼각형 두 개를 이어 붙인 ▶▶) + 아래 메인 컬러(하늘색) 가로선"""
     n = img.width
     d = ImageDraw.Draw(img)
     white = (255, 255, 255, 255)
     acc = rgba(accent)
     if size in SMALL_PLAYER:
-        box, bt = SMALL_PLAYER[size]
+        box, th, bt = SMALL_PLAYER[size]
         P = lambda v: v * SS
         x0 = y0 = (size - box) // 2
-        th = box - bt - 2 if box - bt - 2 > 0 else box - bt  # 삼각형 높이 (재생바와 1px 이상 띄움)
-        th -= th % 2
-        left, right = x0 + round(box * 0.22), x0 + round(box * 0.86)
-        d.polygon([(P(left), P(y0)), (P(left), P(y0 + th)), (P(right), P(y0 + th / 2))], fill=white)
+        half = box // 2
+        for tx in (x0, x0 + half):
+            d.polygon([(P(tx), P(y0)), (P(tx), P(y0 + th)), (P(tx + half), P(y0 + th / 2))], fill=white)
         by = y0 + box - bt
-        d.rectangle((P(x0), P(by), P(x0 + box) - 1, P(by + bt) - 1), fill=white)
-        d.rectangle((P(x0), P(by), P(x0 + round(box * 0.45)) - 1, P(by + bt) - 1), fill=acc)
+        d.rectangle((P(x0), P(by), P(x0 + box) - 1, P(by + bt) - 1), fill=acc)
         return
     h = 0.215 * k * n  # 가운데에서 기호 바깥까지
     c = n / 2
     sw = max(2, round(size * 0.065 * k)) * SS
-    # 삼각형: 위쪽에 크게, 시각 중심을 맞추려고 오른쪽 꼭짓점을 조금 더 뺀다
-    top, bot = c - h, c + 0.38 * h
+    # 빨리감기: 삼각형 두 개. 앞 삼각형 꼭짓점이 뒤 삼각형 밑변에 닿는다
+    top, bot = c - h, c + 0.42 * h
     mid = (top + bot) / 2
-    rounded_poly(d, [(c - 0.48 * h, top), (c - 0.48 * h, bot), (c + 0.70 * h, mid)], r=0.09 * h, fill=white)
-    # 재생바: 선 굵기는 다른 기호의 절반 남짓, 손잡이는 바보다 조금 크게
-    bt = sw * 0.55
-    by = c + 0.84 * h
-    d.rounded_rectangle((c - h, by - bt / 2, c + h, by + bt / 2), radius=bt / 2, fill=white)
-    kx = c - 0.15 * h
-    d.rounded_rectangle((c - h, by - bt / 2, kx, by + bt / 2), radius=bt / 2, fill=acc)
-    kr = bt * 1.25
-    ring = max(1, round(size * 0.016 * k)) * SS
-    d.ellipse((kx - kr - ring, by - kr - ring, kx + kr + ring, by + kr + ring), fill=white)
-    d.ellipse((kx - kr, by - kr, kx + kr, by + kr), fill=acc)
+    r = 0.07 * h
+    rounded_poly(d, [(c - h, top), (c - h, bot), (c + 0.02 * h, mid)], r=r, fill=white)
+    rounded_poly(d, [(c - 0.02 * h, top), (c - 0.02 * h, bot), (c + h, mid)], r=r, fill=white)
+    # 가로선 (메인 컬러)
+    bt = sw * 0.8
+    by = c + 0.82 * h
+    d.rounded_rectangle((c - h, by - bt / 2, c + h, by + bt / 2), radius=bt / 2, fill=acc)
 
 
-# 작은 크기 압축: (상자 폭, 상자 높이, 테두리, 손잡이 폭, 손잡이 높이) — 최종 px
-SMALL_ZIP = {16: (10, 12, 1, 4, 4), 20: (12, 14, 1, 4, 5), 24: (14, 18, 2, 6, 6)}
+# 작은 크기 압축: (폴더 폭, 폴더 높이, 탭 높이, 지퍼 폭) — 최종 px
+SMALL_ZIP = {16: (12, 10, 2, 2), 20: (14, 12, 2, 2), 24: (18, 14, 2, 2)}
 
 
 def glyph_zip(img, size, accent, k=1.0):
-    """흰 상자 테두리 + 가운데 지퍼 이빨 + 메인 컬러 지퍼 손잡이"""
+    """흰 폴더(채움) + 가운데 세로로 메인 컬러(주황) 지퍼선"""
     n = img.width
     d = ImageDraw.Draw(img)
     white = (255, 255, 255, 255)
     acc = rgba(accent)
     if size in SMALL_ZIP:
-        bw, bh, rw, tw, tth = SMALL_ZIP[size]
+        fw, fh, tab, zw = SMALL_ZIP[size]
         P = lambda v: v * SS
-        x0, y0 = (size - bw) // 2, (size - bh) // 2
-        d.rectangle((P(x0), P(y0), P(x0 + bw) - 1, P(y0 + bh) - 1), outline=white, width=P(rw))
-        cx = x0 + bw // 2
-        # 이빨: 1px 줄을 좌우 번갈아
-        tooth_end = y0 + bh // 2 - 1
-        for i, y in enumerate(range(y0 + rw, tooth_end)):
-            if i % 2 == 0:
-                d.rectangle((P(cx - 2), P(y), P(cx) - 1, P(y + 1) - 1), fill=white)
-            else:
-                d.rectangle((P(cx), P(y), P(cx + 2) - 1, P(y + 1) - 1), fill=white)
-        ty = tooth_end
-        d.rectangle((P(cx - tw // 2), P(ty), P(cx + tw // 2) - 1, P(ty + tth) - 1), fill=acc)
+        x0, y0 = (size - fw) // 2, (size - fh - tab) // 2
+        # 탭(왼쪽 위) + 몸통
+        d.rectangle((P(x0), P(y0), P(x0 + fw * 0.45) - 1, P(y0 + tab) - 1), fill=white)
+        by = y0 + tab
+        d.rectangle((P(x0), P(by), P(x0 + fw) - 1, P(by + fh) - 1), fill=white)
+        # 지퍼: 가운데 세로 줄, 한 칸씩 좌우로 엇갈린 이빨
+        cx = x0 + fw // 2
+        for i, y in enumerate(range(by + 1, by + fh - 1)):
+            off = -1 if i % 2 == 0 else 0
+            d.rectangle((P(cx - zw // 2 + off), P(y), P(cx + zw // 2 + off) - 1, P(y + 1) - 1), fill=acc)
         return
     h = 0.215 * k * n
     c = n / 2
-    sw = max(2, round(size * 0.060 * k)) * SS
-    bw = 0.86 * h  # 상자 반폭 (살짝 세로로 긴 상자)
-    d.rounded_rectangle((c - bw, c - h, c + bw, c + h), radius=0.20 * h, outline=white, width=sw)
-    # 지퍼 이빨: 위 테두리에서 가운데까지 좌우 번갈아 맞물리게 (빈틈 없이 지그재그)
-    tw = 0.20 * h
-    end = c + 0.02 * h
-    y = c - h + sw * 0.5
+    # 폴더: 왼쪽 위 탭 + 둥근 몸통 (가로로 넓게)
+    rad = 0.14 * h
+    tab_top, body_top, bot = c - 0.86 * h, c - 0.64 * h, c + 0.86 * h
+    rounded_poly(d, [(c - h, tab_top), (c - 0.22 * h, tab_top), (c - 0.06 * h, body_top + 0.05 * h),
+                     (c - h, body_top + 0.05 * h)], r=0.07 * h, fill=white)
+    d.rounded_rectangle((c - h, body_top, c + h, bot), radius=rad, fill=white)
+    # 지퍼: 몸통 위에서 아래까지 가운데 세로로, 이빨이 좌우로 맞물린다 + 아래쪽 손잡이
+    zt, zb = body_top + 0.10 * h, bot - 0.42 * h
     steps = 9
-    tooth_h = (end - y) / steps
+    th = (zb - zt) / steps
+    tw = 0.17 * h
     for i in range(steps):
+        y = zt + i * th
         x0, x1 = (c - tw, c + 0.03 * h) if i % 2 == 0 else (c - 0.03 * h, c + tw)
-        d.rounded_rectangle((x0, y + tooth_h * 0.12, x1, y + tooth_h * 0.88), radius=tooth_h * 0.3, fill=white)
-        y += tooth_h
-    # 손잡이 (메인 컬러) + 구멍
-    pw, ph = 0.22 * h, 0.60 * h
-    ty = end
-    d.rounded_rectangle((c - pw, ty, c + pw, ty + ph), radius=pw * 0.7, fill=acc)
-    hole_w, hole_h = pw * 0.38, ph * 0.30
-    hy = ty + ph * 0.55
-    d.rounded_rectangle((c - hole_w, hy, c + hole_w, hy + hole_h), radius=hole_w, fill=white)
+        d.rounded_rectangle((x0, y + th * 0.14, x1, y + th * 0.86), radius=th * 0.3, fill=acc)
+    pw, ph = 0.15 * h, 0.30 * h
+    d.rounded_rectangle((c - pw, zb + 0.02 * h, c + pw, zb + 0.02 * h + ph), radius=pw * 0.6, fill=acc)
 
 
 GLYPHS = {'capture': glyph_capture, 'browser': glyph_browser, 'player': glyph_player, 'zip': glyph_zip}
@@ -383,7 +372,7 @@ GLYPHS = {'capture': glyph_capture, 'browser': glyph_browser, 'player': glyph_pl
 APPS = {
     'capture': ('#3B37B5', '#FF5A5F'),
     'browser': ('#0F7A70', '#FFC23D'),
-    'player': ('#9A2C4A', '#4FD8E8'),
+    'player': ('#9A2C4A', '#5EC8FF'),
     'zip': ('#4A6B2A', '#FF9A3C'),
 }
 # 기호 모양마다 같은 배율에서 무게가 달라 보여서 눈으로 맞춘 보정 (원형은 꽉 차 보인다)
