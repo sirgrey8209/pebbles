@@ -286,38 +286,40 @@ def rounded_poly(d, pts, r, fill):
         d.ellipse((x - r, y - r, x + r, y + r), fill=fill)
 
 
-# 작은 크기 빨리감기: (기호 정사각형 한 변, 삼각형 높이, 왼쪽 변 선 굵기) — 최종 px
-SMALL_PLAYER = {16: (12, 8, 1), 20: (14, 10, 1), 24: (18, 12, 2)}
+# 작은 크기 빨리감기: (기호 정사각형 한 변, 큰 삼각형 높이, 작은 삼각형 높이, 작은 삼각형 폭) — 최종 px
+SMALL_PLAYER = {16: (12, 8, 4, 3), 20: (14, 10, 6, 4), 24: (18, 12, 6, 5)}
+INNER_TRI = 0.56  # 큰 삼각형 대비 작은 삼각형 크기
 
 
 def glyph_player(img, size, accent, k=1.0):
-    """흰 빨리감기(▶▶). 두 삼각형의 왼쪽 세로 변에 메인 컬러(하늘색) 선을 하나씩 얹는다"""
+    """흰 빨리감기(▶▶). 두 삼각형마다 왼쪽 변 가운데에 붙은 작은 메인 컬러(하늘색) 삼각형"""
     n = img.width
     d = ImageDraw.Draw(img)
     white = (255, 255, 255, 255)
     acc = rgba(accent)
     if size in SMALL_PLAYER:
-        box, th, lw = SMALL_PLAYER[size]
+        box, th, ih, iw = SMALL_PLAYER[size]
         P = lambda v: v * SS
         x0 = y0 = (size - box) // 2
         ty = y0 + (box - th) // 2
         tw = box // 2
+        mid = ty + th / 2
         for tx in (x0, x0 + tw):
-            d.polygon([(P(tx), P(ty)), (P(tx), P(ty + th)), (P(tx + tw), P(ty + th / 2))], fill=white)
-        for tx in (x0, x0 + tw):
-            d.rectangle((P(tx), P(ty), P(tx + lw) - 1, P(ty + th) - 1), fill=acc)
+            d.polygon([(P(tx), P(ty)), (P(tx), P(ty + th)), (P(tx + tw), P(mid))], fill=white)
+            d.polygon([(P(tx), P(mid - ih / 2)), (P(tx), P(mid + ih / 2)), (P(tx + iw), P(mid))], fill=acc)
         return
     h = 0.215 * k * n  # 가운데에서 기호 바깥까지
     c = n / 2
     top, bot = c - 0.74 * h, c + 0.74 * h
     r = 0.07 * h
-    lefts = (c - h, c - 0.02 * h)
-    rounded_poly(d, [(lefts[0], top), (lefts[0], bot), (c + 0.02 * h, c)], r=r, fill=white)
-    rounded_poly(d, [(lefts[1], top), (lefts[1], bot), (c + h, c)], r=r, fill=white)
-    # 왼쪽 세로 변 위의 하늘색 선: 변을 따라 위에서 아래까지, 끝은 둥글게
-    lw = 0.17 * h
-    for lx in lefts:
-        d.rounded_rectangle((lx, top, lx + lw, bot), radius=lw / 2, fill=acc)
+    tips = ((c - h, c + 0.02 * h), (c - 0.02 * h, c + h))  # (왼쪽 변 x, 꼭짓점 x)
+    for left, tip in tips:
+        rounded_poly(d, [(left, top), (left, bot), (tip, c)], r=r, fill=white)
+    # 왼쪽 변에 붙은 작은 삼각형: 같은 방향, INNER_TRI 크기, 변 가운데에 맞춘다
+    ih = (bot - top) * INNER_TRI / 2
+    for left, tip in tips:
+        iw = (tip - left) * INNER_TRI
+        rounded_poly(d, [(left, c - ih), (left, c + ih), (left + iw, c)], r=r * 0.7, fill=acc)
 
 
 # 작은 크기 압축: (폴더 폭, 몸통 높이, 탭 높이, 선 굵기, 지퍼 폭) — 최종 px
