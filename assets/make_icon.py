@@ -286,42 +286,38 @@ def rounded_poly(d, pts, r, fill):
         d.ellipse((x - r, y - r, x + r, y + r), fill=fill)
 
 
-# 작은 크기 빨리감기: (기호 정사각형 한 변, 세로선 굵기, 세로선 간격, 선과 화살표 사이, 삼각형 높이) — 최종 px
-SMALL_PLAYER = {16: (12, 1, 1, 1, 8), 20: (14, 1, 1, 1, 10), 24: (18, 2, 1, 1, 12)}
+# 작은 크기 빨리감기: (기호 정사각형 한 변, 삼각형 높이, 왼쪽 변 선 굵기) — 최종 px
+SMALL_PLAYER = {16: (12, 8, 1), 20: (14, 10, 1), 24: (18, 12, 2)}
 
 
 def glyph_player(img, size, accent, k=1.0):
-    """흰 빨리감기(▶▶) + 왼쪽에 장식으로 메인 컬러(하늘색) 세로선 두 개"""
+    """흰 빨리감기(▶▶). 두 삼각형의 왼쪽 세로 변에 메인 컬러(하늘색) 선을 하나씩 얹는다"""
     n = img.width
     d = ImageDraw.Draw(img)
     white = (255, 255, 255, 255)
     acc = rgba(accent)
     if size in SMALL_PLAYER:
-        box, lw, gap, ga, th = SMALL_PLAYER[size]
+        box, th, lw = SMALL_PLAYER[size]
         P = lambda v: v * SS
         x0 = y0 = (size - box) // 2
         ty = y0 + (box - th) // 2
-        inset = 1 if lw == 1 else 2  # 세로선은 화살표보다 위아래로 조금 짧게
-        for lx in (x0, x0 + lw + gap):
-            d.rectangle((P(lx), P(ty + inset), P(lx + lw) - 1, P(ty + th - inset) - 1), fill=acc)
-        ax = x0 + 2 * lw + gap + ga
-        tw = (x0 + box - ax) // 2
-        for tx in (ax, ax + tw):
+        tw = box // 2
+        for tx in (x0, x0 + tw):
             d.polygon([(P(tx), P(ty)), (P(tx), P(ty + th)), (P(tx + tw), P(ty + th / 2))], fill=white)
+        for tx in (x0, x0 + tw):
+            d.rectangle((P(tx), P(ty), P(tx + lw) - 1, P(ty + th) - 1), fill=acc)
         return
     h = 0.215 * k * n  # 가운데에서 기호 바깥까지
     c = n / 2
-    # 빨리감기: 삼각형 두 개를 오른쪽에, 앞 삼각형 꼭짓점이 뒤 삼각형 밑변에 닿는다
-    top, bot = c - 0.66 * h, c + 0.66 * h
-    ax = c - 0.42 * h
-    tw = (c + h - ax) / 2
+    top, bot = c - 0.74 * h, c + 0.74 * h
     r = 0.07 * h
-    rounded_poly(d, [(ax, top), (ax, bot), (ax + tw + 0.02 * h, c)], r=r, fill=white)
-    rounded_poly(d, [(ax + tw - 0.02 * h, top), (ax + tw - 0.02 * h, bot), (c + h, c)], r=r, fill=white)
-    # 왼쪽 세로선 두 개 (메인 컬러): 화살표보다 조금 짧게
-    lw = 0.15 * h
-    for lx in (c - h, c - h + lw * 2.0):
-        d.rounded_rectangle((lx, c - 0.50 * h, lx + lw, c + 0.50 * h), radius=lw / 2, fill=acc)
+    lefts = (c - h, c - 0.02 * h)
+    rounded_poly(d, [(lefts[0], top), (lefts[0], bot), (c + 0.02 * h, c)], r=r, fill=white)
+    rounded_poly(d, [(lefts[1], top), (lefts[1], bot), (c + h, c)], r=r, fill=white)
+    # 왼쪽 세로 변 위의 하늘색 선: 변을 따라 위에서 아래까지, 끝은 둥글게
+    lw = 0.17 * h
+    for lx in lefts:
+        d.rounded_rectangle((lx, top, lx + lw, bot), radius=lw / 2, fill=acc)
 
 
 # 작은 크기 압축: (폴더 폭, 몸통 높이, 탭 높이, 선 굵기, 지퍼 폭) — 최종 px
