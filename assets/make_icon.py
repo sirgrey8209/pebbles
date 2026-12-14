@@ -226,8 +226,24 @@ def glyph_capture(img, size, accent):
     d.ellipse((c - r, c - r, c + r, c + r), fill=tuple(int(v) for v in hex_rgb(accent)) + (255,))
 
 
+# 작은 크기 지구본: (지름, 테두리, 경선 두께, 적도 두께, 경선 타원 반폭) — 최종 px, 픽셀 경계에 맞춘다
+SMALL_BROWSER = {16: (10, 1, 1, 2, 2), 20: (12, 1, 1, 2, 3), 24: (14, 2, 1, 2, 3), 32: (18, 2, 2, 2, 4)}
+
+
 def glyph_browser(img, size, accent):
-    """(가족 미리보기용) 흰 지구본 + 메인 컬러 적도"""
+    """흰 지구본 + 메인 컬러 적도. 32px 이하는 픽셀 격자용(가는 원 + 세로 타원 경선 + 테두리 안쪽에서 끝나는 적도)"""
+    if size in SMALL_BROWSER:
+        box, rw, mw, eh, mx = SMALL_BROWSER[size]
+        d = ImageDraw.Draw(img)
+        white = (255, 255, 255, 255)
+        acc = tuple(int(v) for v in hex_rgb(accent)) + (255,)
+        P = lambda v: v * SS
+        x0 = y0 = (size - box) // 2
+        d.ellipse((P(x0), P(y0), P(x0 + box) - 1, P(y0 + box) - 1), outline=white, width=P(rw))
+        d.ellipse((P(x0 + box / 2 - mx), P(y0), P(x0 + box / 2 + mx) - 1, P(y0 + box) - 1), outline=white, width=P(mw))
+        ey = y0 + (box - eh) / 2
+        d.rectangle((P(x0 + rw), P(ey), P(x0 + box - rw) - 1, P(ey + eh) - 1), fill=acc)
+        return
     n = img.width
     d = ImageDraw.Draw(img)
     sw = (2 if size <= 24 else max(2, round(size * 0.06))) * SS
