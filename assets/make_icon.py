@@ -286,12 +286,13 @@ def rounded_poly(d, pts, r, fill):
         d.ellipse((x - r, y - r, x + r, y + r), fill=fill)
 
 
-# 작은 크기 빨리감기: (기호 정사각형 한 변, 삼각형 높이, 가로선 두께) — 최종 px
-SMALL_PLAYER = {16: (12, 8, 2), 20: (14, 10, 2), 24: (18, 12, 2)}
+# 작은 크기 빨리감기: (기호 정사각형 한 변, 삼각형 높이, 진행 막대 두께) — 최종 px
+SMALL_PLAYER = {16: (12, 8, 2), 20: (14, 9, 3), 24: (18, 12, 3)}
+PLAYER_PROGRESS = 0.8  # 진행 막대가 찬 비율
 
 
 def glyph_player(img, size, accent, k=1.0):
-    """흰 빨리감기(삼각형 두 개를 이어 붙인 ▶▶) + 아래 메인 컬러(하늘색) 가로선"""
+    """흰 빨리감기(▶▶) + 아래 진행 막대(흰 바탕에 메인 컬러 하늘색이 80% 참)"""
     n = img.width
     d = ImageDraw.Draw(img)
     white = (255, 255, 255, 255)
@@ -304,66 +305,76 @@ def glyph_player(img, size, accent, k=1.0):
         for tx in (x0, x0 + half):
             d.polygon([(P(tx), P(y0)), (P(tx), P(y0 + th)), (P(tx + half), P(y0 + th / 2))], fill=white)
         by = y0 + box - bt
-        d.rectangle((P(x0), P(by), P(x0 + box) - 1, P(by + bt) - 1), fill=acc)
+        fill_x = x0 + round(box * PLAYER_PROGRESS)
+        d.rectangle((P(x0), P(by), P(x0 + box) - 1, P(by + bt) - 1), fill=white)
+        d.rectangle((P(x0), P(by), P(fill_x) - 1, P(by + bt) - 1), fill=acc)
         return
     h = 0.215 * k * n  # 가운데에서 기호 바깥까지
     c = n / 2
     sw = max(2, round(size * 0.065 * k)) * SS
     # 빨리감기: 삼각형 두 개. 앞 삼각형 꼭짓점이 뒤 삼각형 밑변에 닿는다
-    top, bot = c - h, c + 0.42 * h
+    top, bot = c - h, c + 0.36 * h
     mid = (top + bot) / 2
     r = 0.07 * h
     rounded_poly(d, [(c - h, top), (c - h, bot), (c + 0.02 * h, mid)], r=r, fill=white)
     rounded_poly(d, [(c - 0.02 * h, top), (c - 0.02 * h, bot), (c + h, mid)], r=r, fill=white)
-    # 가로선 (메인 컬러)
-    bt = sw * 0.8
-    by = c + 0.82 * h
-    d.rounded_rectangle((c - h, by - bt / 2, c + h, by + bt / 2), radius=bt / 2, fill=acc)
+    # 진행 막대: 흰 바탕 위에 메인 컬러가 80% 찬다
+    bt = sw * 1.25
+    by = c + h - bt / 2
+    d.rounded_rectangle((c - h, by - bt / 2, c + h, by + bt / 2), radius=bt / 2, fill=white)
+    fx = c - h + 2 * h * PLAYER_PROGRESS
+    d.rounded_rectangle((c - h, by - bt / 2, fx, by + bt / 2), radius=bt / 2, fill=acc)
 
 
-# 작은 크기 압축: (폴더 폭, 폴더 높이, 탭 높이, 지퍼 폭) — 최종 px
-SMALL_ZIP = {16: (12, 10, 2, 2), 20: (14, 12, 2, 2), 24: (18, 14, 2, 2)}
+# 작은 크기 압축: (폴더 폭, 몸통 높이, 탭 높이, 선 굵기, 지퍼 폭) — 최종 px
+SMALL_ZIP = {16: (14, 10, 2, 2, 2), 20: (16, 12, 2, 2, 2), 24: (20, 14, 3, 3, 4)}
 
 
 def glyph_zip(img, size, accent, k=1.0):
-    """흰 폴더(채움) + 가운데 세로로 메인 컬러(주황) 지퍼선"""
+    """흰 폴더 외곽선(굵게, 탭은 채움) + 안쪽 가운데 세로로 메인 컬러(주황) 지퍼 이빨"""
     n = img.width
     d = ImageDraw.Draw(img)
-    white = (255, 255, 255, 255)
     acc = rgba(accent)
+    mask = Image.new('L', (n, n), 0)  # 흰 외곽선 = 폴더 전체 − 몸통 안쪽
+    m = ImageDraw.Draw(mask)
     if size in SMALL_ZIP:
-        fw, fh, tab, zw = SMALL_ZIP[size]
+        fw, fh, tab, lw, zw = SMALL_ZIP[size]
         P = lambda v: v * SS
         x0, y0 = (size - fw) // 2, (size - fh - tab) // 2
-        # 탭(왼쪽 위) + 몸통
-        d.rectangle((P(x0), P(y0), P(x0 + fw * 0.45) - 1, P(y0 + tab) - 1), fill=white)
         by = y0 + tab
-        d.rectangle((P(x0), P(by), P(x0 + fw) - 1, P(by + fh) - 1), fill=white)
-        # 지퍼: 가운데 세로 줄, 한 칸씩 좌우로 엇갈린 이빨
+        m.rectangle((P(x0), P(y0), P(x0 + round(fw * 0.45)) - 1, P(by) - 1), fill=255)
+        m.rectangle((P(x0), P(by), P(x0 + fw) - 1, P(by + fh) - 1), fill=255)
+        m.rectangle((P(x0 + lw), P(by + lw), P(x0 + fw - lw) - 1, P(by + fh - lw) - 1), fill=0)
+        img.paste((255, 255, 255, 255), (0, 0, n, n), mask)
+        # 지퍼: 안쪽 위에서 아래까지, 한 줄씩 좌우로 엇갈린 이빨
         cx = x0 + fw // 2
-        for i, y in enumerate(range(by + 1, by + fh - 1)):
-            off = -1 if i % 2 == 0 else 0
-            d.rectangle((P(cx - zw // 2 + off), P(y), P(cx + zw // 2 + off) - 1, P(y + 1) - 1), fill=acc)
+        for i, y in enumerate(range(by + lw, by + fh - lw)):
+            off = -1 if i % 2 == 0 else 1
+            if zw <= 2:
+                d.rectangle((P(cx - 1 + (off if off < 0 else 0)), P(y), P(cx + 1 + (off if off > 0 else 0)) - 1, P(y + 1) - 1), fill=acc)
+            else:
+                d.rectangle((P(cx - zw // 2 + off), P(y), P(cx + zw // 2 + off) - 1, P(y + 1) - 1), fill=acc)
         return
     h = 0.215 * k * n
     c = n / 2
-    # 폴더: 왼쪽 위 탭 + 둥근 몸통 (가로로 넓게)
-    rad = 0.14 * h
-    tab_top, body_top, bot = c - 0.86 * h, c - 0.64 * h, c + 0.86 * h
-    rounded_poly(d, [(c - h, tab_top), (c - 0.22 * h, tab_top), (c - 0.06 * h, body_top + 0.05 * h),
-                     (c - h, body_top + 0.05 * h)], r=0.07 * h, fill=white)
-    d.rounded_rectangle((c - h, body_top, c + h, bot), radius=rad, fill=white)
-    # 지퍼: 몸통 위에서 아래까지 가운데 세로로, 이빨이 좌우로 맞물린다 + 아래쪽 손잡이
-    zt, zb = body_top + 0.10 * h, bot - 0.42 * h
-    steps = 9
+    lw = max(2, round(size * 0.062 * k)) * SS  # 외곽선 굵기 (캡처 모서리와 비슷하게)
+    rad = 0.28 * h
+    tab_top, body_top, bot = c - 0.88 * h, c - 0.62 * h, c + 0.88 * h
+    # 폴더 전체(탭 + 몸통)를 칠한 뒤 몸통 안쪽을 비운다
+    rounded_poly(m, [(c - h, tab_top), (c - 0.20 * h, tab_top), (c - 0.02 * h, body_top + 0.06 * h),
+                     (c - h, body_top + 0.06 * h)], r=0.07 * h, fill=255)
+    m.rounded_rectangle((c - h, body_top, c + h, bot), radius=rad, fill=255)
+    m.rounded_rectangle((c - h + lw, body_top + lw, c + h - lw, bot - lw), radius=max(1, rad * 0.45), fill=0)
+    img.paste((255, 255, 255, 255), (0, 0, n, n), mask)
+    # 지퍼: 안쪽 위에서 아래까지 가운데 세로로, 이빨이 좌우로 맞물린다 (굵게)
+    zt, zb = body_top + lw * 1.5, bot - lw * 1.5
+    steps = 6
     th = (zb - zt) / steps
-    tw = 0.17 * h
+    tw = 0.24 * h
     for i in range(steps):
         y = zt + i * th
-        x0, x1 = (c - tw, c + 0.03 * h) if i % 2 == 0 else (c - 0.03 * h, c + tw)
-        d.rounded_rectangle((x0, y + th * 0.14, x1, y + th * 0.86), radius=th * 0.3, fill=acc)
-    pw, ph = 0.15 * h, 0.30 * h
-    d.rounded_rectangle((c - pw, zb + 0.02 * h, c + pw, zb + 0.02 * h + ph), radius=pw * 0.6, fill=acc)
+        x0, x1 = (c - tw, c + 0.06 * h) if i % 2 == 0 else (c - 0.06 * h, c + tw)
+        d.rounded_rectangle((x0, y + th * 0.08, x1, y + th * 0.92), radius=th * 0.3, fill=acc)
 
 
 GLYPHS = {'capture': glyph_capture, 'browser': glyph_browser, 'player': glyph_player, 'zip': glyph_zip}
