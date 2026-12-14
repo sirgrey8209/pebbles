@@ -292,7 +292,7 @@ INNER_TRI = 0.56  # 큰 삼각형 대비 작은 삼각형 크기
 
 
 def glyph_player(img, size, accent, k=1.0):
-    """흰 빨리감기(▶▶). 두 삼각형마다 왼쪽 변 가운데에 붙은 작은 메인 컬러(하늘색) 삼각형"""
+    """흰 빨리감기(▶▶). 두 삼각형마다 왼쪽 변 가운데에 붙은 작은 메인 컬러(민트) 삼각형"""
     n = img.width
     d = ImageDraw.Draw(img)
     white = (255, 255, 255, 255)
@@ -379,7 +379,7 @@ GLYPHS = {'capture': glyph_capture, 'browser': glyph_browser, 'player': glyph_pl
 APPS = {
     'capture': ('#3B37B5', '#FF5A5F'),
     'browser': ('#0F7A70', '#FFC23D'),
-    'player': ('#9A2C4A', '#5EC8FF'),
+    'player': ('#9A2C4A', '#22B482'),  # 2026-12-14 하늘색 → 진한 민트 (와인 바탕에 더 어울리고 16px에서 튄다)
     'zip': ('#4A6B2A', '#FF9A3C'),
 }
 # 기호 모양마다 같은 배율에서 무게가 달라 보여서 눈으로 맞춘 보정 (원형은 꽉 차 보인다)
