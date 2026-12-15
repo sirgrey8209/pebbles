@@ -37,12 +37,39 @@ pub fn main_hwnd() -> Option<HWND> {
     (v != 0).then_some(HWND(v as *mut _))
 }
 
+/// 창 전환 애니메이션 켜기·끄기
+fn set_transitions(h: HWND, enabled: bool) {
+    use windows::Win32::Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute};
+    // BOOL (4바이트)
+    let off: i32 = (!enabled).into();
+    unsafe {
+        let _ = DwmSetWindowAttribute(h, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as *const _, 4);
+    }
+}
+
+/// 캡처 전에 숨기기: 사라지는 애니메이션 없이 바로 숨긴다.
+/// 애니메이션이 돌면 SW_HIDE 뒤에도 0.2초쯤 창이 흐려지며 남아 있어서, 화면 합성 한 번만 기다리는 트레이가 그 모습을 찍는다.
+fn hide_now(h: HWND) {
+    set_transitions(h, false);
+    unsafe {
+        let _ = ShowWindow(h, SW_HIDE);
+    }
+}
+
+/// 숨겼던 창을 다시 보일 때: 평소 애니메이션을 되돌린다
+fn show_window(h: HWND, cmd: SHOW_WINDOW_CMD) {
+    unsafe {
+        let _ = ShowWindow(h, cmd);
+    }
+    set_transitions(h, true);
+}
+
 /// 숨겼거나 최소화한 편집기를 앞으로
 fn show_main() {
     let Some(h) = main_hwnd() else { return };
     unsafe {
         if !IsWindowVisible(h).as_bool() {
-            let _ = ShowWindow(h, SW_SHOW);
+            show_window(h, SW_SHOW);
         }
         if IsIconic(h).as_bool() {
             let _ = ShowWindow(h, SW_RESTORE);
@@ -56,7 +83,7 @@ pub fn request_capture() -> bool {
     unsafe {
         let Ok(tray) = FindWindowW(w!("PbCaptureHost"), PCWSTR::null()) else { return false };
         if let Some(h) = main_hwnd() {
-            let _ = ShowWindow(h, SW_HIDE);
+            hide_now(h);
         }
         // 트레이가 오버레이를 앞으로 띄울 수 있게
         let mut pid = 0u32;
@@ -129,14 +156,14 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
                             return LRESULT(2);
                         }
-                        let _ = ShowWindow(h, SW_HIDE);
+                        hide_now(h);
                         return LRESULT(1);
                     }
                     "show" => show_main(),
                     // MCP가 찍은 뒤: 숨겼던 편집기를 포커스를 뺏지 않고 다시 보이게
                     "unhide" => {
                         if let Some(h) = main_hwnd() {
-                            let _ = ShowWindow(h, SW_SHOWNA);
+                            show_window(h, SW_SHOWNA);
                         }
                     }
                     // MCP가 표시를 고쳤을 때: 창을 앞으로 가져오지 않고 다음 화면에서 다시 읽는다
