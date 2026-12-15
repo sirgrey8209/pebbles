@@ -148,6 +148,9 @@ enum Act {
     ShowOut,
 }
 
+/// 편집이 확정된 뒤 이만큼 멈추면 클립보드에 자동 복사 (되돌리기 연타 등을 한 번으로 묶음)
+const AUTO_COPY_MS: u64 = 250;
+
 pub struct EditorApp {
     w: u32,
     h: u32,
@@ -185,6 +188,15 @@ pub struct EditorApp {
     toast: Option<(String, Instant)>,
     dirty: bool,
     clip_owner: HWND,
+    /// 이미지 자동 복사: 클립보드에 넣은(또는 넣을 필요 없는) 문서 버전
+    clip_version: u64,
+    /// 기록 제외로 자동 복사한 뒤의 클립보드 순번. 포커스를 잃거나 닫을 때 그대로면 기록에 남게 다시 넣는다.
+    clip_transient: Option<u32>,
+    /// 편집기가 마지막으로 본 클립보드 순번 (포커스가 있을 때·직접 넣었을 때 갱신).
+    /// 마무리 복사 때 이것과 다르면 그 사이 다른 앱(새 캡처 포함)이 복사한 것이니 덮어쓰지 않는다.
+    clip_seq: u32,
+    /// 지난 화면에서 창이 포커스를 갖고 있었는지
+    was_focused: bool,
     /// 마지막으로 저장한 파일 (폴더 열기)
     last_out: Option<PathBuf>,
     /// MP4로 저장할 때 소리를 넣을지
@@ -259,6 +271,10 @@ impl EditorApp {
             toast: None,
             dirty: false,
             clip_owner,
+            clip_version: 0,
+            clip_transient: None,
+            clip_seq: 0,
+            was_focused: false,
             last_out: None,
             with_audio: true,
             entry: None,
@@ -343,6 +359,10 @@ impl EditorApp {
         self.selected = None;
         self.editing = None;
         self.dirty = false;
+        // 연 그대로는 복사하지 않는다 (캡처는 찍을 때 이미 복사됨). 앞 문서의 자동 복사는 leave_current에서 마무리됨.
+        self.clip_version = self.doc.version;
+        self.clip_transient = None;
+        self.clip_seq = crate::clipboard::sequence();
         self.thumb_written = o.entry.as_ref().is_some_and(|e| e.thumb_path().exists());
         self.entry = o.entry;
         self.snap_pending = !self.empty;
@@ -352,6 +372,7 @@ impl EditorApp {
     fn leave_current(&mut self) {
         self.commit_text();
         self.persist();
+        self.finalize_clipboard();
         if let Some(j) = self.video.as_mut().and_then(|v| v.job.take()) {
             self.bg_jobs.push(j);
         }
@@ -660,27 +681,83 @@ impl EditorApp {
         raster::composite(&self.base, self.w, self.h, &parts)
     }
 
+    /// 지금 모습을 클립보드에 넣는다. `history`가 false면 클립보드 기록에 남지 않는다.
+    fn put_clipboard(&mut self, history: bool) -> Result<(), String> {
+        let t = Instant::now();
+        let px = self.composite();
+        let seq = crate::clipboard::copy_bgra_ex(self.clip_owner, self.w as i32, self.h as i32, &px, history)?;
+        self.clip_seq = seq;
+        if self.video.is_none() {
+            self.dirty = false;
+            self.clip_version = self.doc.version;
+            self.clip_transient = (!history).then_some(seq);
+        }
+        metrics::log(&format!(
+            "editor copy{} {}x{} in {:.1}ms",
+            if history { "" } else { " (auto)" },
+            self.w,
+            self.h,
+            metrics::ms(t)
+        ));
+        Ok(())
+    }
+
+    /// [복사] 버튼 · Ctrl+C
     fn copy_to_clipboard(&mut self) {
         if self.base_frame.is_none() || self.base.is_empty() {
             self.toast("아직 프레임을 읽는 중이에요");
             return;
         }
-        let t = Instant::now();
-        let px = self.composite();
-        match crate::clipboard::copy_bgra(self.clip_owner, self.w as i32, self.h as i32, &px) {
-            Ok(()) => {
-                if self.video.is_none() {
-                    self.dirty = false;
-                }
-                self.toast(match self.base_frame {
-                    Some(f) if self.video.is_some() => format!("{}번 프레임을 클립보드에 복사했어요", f + 1),
-                    _ => "클립보드에 복사했어요".to_string(),
-                }
-                .as_str());
-                metrics::log(&format!("editor copy {}x{} in {:.1}ms", self.w, self.h, metrics::ms(t)));
+        match self.put_clipboard(true) {
+            Ok(()) => self.toast(match self.base_frame {
+                Some(f) if self.video.is_some() => format!("{}번 프레임을 클립보드에 복사했어요", f + 1),
+                _ => "클립보드에 복사했어요".to_string(),
             }
+            .as_str()),
             Err(e) => self.toast(&format!("복사 실패: {e}")),
         }
+    }
+
+    /// 이미지 자동 복사가 가능한 상태인지 (녹화는 어느 프레임을 넣을지 애매해서 하지 않는다)
+    fn auto_copy_ready(&self) -> bool {
+        !self.empty && self.video.is_none() && self.base_frame.is_some() && !self.base.is_empty()
+    }
+
+    /// 편집이 확정된 뒤 잠깐 멈추면: 클립보드 기록에 남지 않게 복사한다
+    fn auto_copy(&mut self) {
+        if !self.auto_copy_ready() || self.doc.version == self.clip_version {
+            return;
+        }
+        if let Err(e) = self.put_clipboard(false) {
+            // 다음 편집 때 다시 시도
+            self.clip_version = self.doc.version;
+            metrics::log(&format!("editor auto copy 실패: {e}"));
+        }
+    }
+
+    /// 포커스를 잃거나 닫거나 다른 문서로 넘어갈 때: 최종본만 클립보드 기록에 남긴다.
+    /// - 아직 복사하지 않은 편집이 있으면 바로 넣는다.
+    /// - 기록 제외로 넣어 둔 게 그대로 클립보드에 있으면 기록에 남게 다시 넣는다.
+    /// 편집기가 마지막으로 본 뒤 다른 앱이 복사했으면 (순번이 다르면) 건드리지 않는다.
+    /// (예: 편집 직후 캡처 단축키 → 숨은 동안 새 캡처가 복사됨 → 다시 나타날 때 옛 편집본으로 덮어쓰면 안 됨)
+    fn finalize_clipboard(&mut self) {
+        let unchanged = crate::clipboard::sequence() == self.clip_seq;
+        let transient = self.clip_transient.take().is_some();
+        if !self.auto_copy_ready() {
+            return;
+        }
+        if !unchanged {
+            // 이 편집본은 자동 복사하지 않는다 (다음 편집부터 다시)
+            self.clip_version = self.doc.version;
+            return;
+        }
+        let pending = self.dirty || self.doc.version != self.clip_version;
+        if pending || transient {
+            if let Err(e) = self.put_clipboard(true) {
+                metrics::log(&format!("editor final copy 실패: {e}"));
+            }
+        }
+        self.clip_transient = None;
     }
 
     fn save_png(&mut self) {
@@ -2642,10 +2719,32 @@ impl eframe::App for EditorApp {
         // 편집 상태는 바뀐 뒤 잠깐 기다렸다가 히스토리에 저장 (드래그 중 매번 쓰지 않게)
         if self.doc.version != self.seen_version.0 {
             self.seen_version = (self.doc.version, Instant::now());
-            ctx.request_repaint_after(std::time::Duration::from_millis(900));
-        } else if self.doc.version != self.saved_version && self.seen_version.1.elapsed().as_millis() >= 800 {
-            self.persist();
+            ctx.request_repaint_after(std::time::Duration::from_millis(AUTO_COPY_MS + 50));
+        } else {
+            let idle = self.seen_version.1.elapsed().as_millis();
+            // 이미지: 편집이 잠깐 멈추면 클립보드에 (기록 제외). 되돌리기를 연달아 누르는 동안은 한 번만.
+            if idle >= AUTO_COPY_MS as u128 && self.was_focused {
+                self.auto_copy();
+            }
+            if self.doc.version != self.saved_version {
+                if idle >= 800 {
+                    self.persist();
+                } else {
+                    // 자동 복사 때 다시 그린 뒤에도 저장 시점에 한 번 더 깨어나게
+                    ctx.request_repaint_after(std::time::Duration::from_millis((800 - idle) as u64 + 50));
+                }
+            }
         }
+
+        // 다른 창으로 넘어가면 최종본을 클립보드 기록에 남긴다 (캡처하려고 숨을 때도)
+        let focused = ctx.input(|i| i.viewport().focused).unwrap_or(self.was_focused);
+        if self.was_focused && !focused {
+            self.finalize_clipboard();
+        }
+        if focused {
+            self.clip_seq = crate::clipboard::sequence();
+        }
+        self.was_focused = focused;
 
         if ctx.input(|i| i.viewport().close_requested()) {
             self.commit_text();
@@ -2653,12 +2752,8 @@ impl eframe::App for EditorApp {
             self.persist();
             let saving = !self.bg_jobs.is_empty();
             match &mut self.video {
-                // 이미지: 복사하지 않은 변경이 있으면 자동 복사
-                None => {
-                    if self.dirty {
-                        self.copy_to_clipboard();
-                    }
-                }
+                // 이미지: 복사하지 않은 변경이나 기록 제외로 넣어 둔 복사본이 있으면 최종본으로 넣는다
+                None => self.finalize_clipboard(),
                 // 녹화: MP4/GIF로 저장하는 중일 때만 묻는다 (닫으면 저장이 끊기므로)
                 Some(v) => {
                     if !v.allow_close && (v.job.is_some() || saving) {
@@ -2706,7 +2801,7 @@ impl eframe::App for EditorApp {
                     _ if self.video.is_some() => {
                         "↑/↓ 프레임 이동 · Space 재생 · Ctrl/Shift+클릭 여러 개 선택 (고른 프레임에 함께 그려짐) · 드래그로 순서 이동 · Delete 삭제 · [ / ] 앞뒤 자르기".into()
                     }
-                    _ => "휠: 확대/축소 · 가운데 버튼 드래그: 이동 · 0: 화면 맞춤 · 1: 100% · Shift: 각도/정비율 고정 · 닫으면 자동 복사".into(),
+                    _ => "휠: 확대/축소 · 가운데 버튼 드래그: 이동 · 0: 화면 맞춤 · 1: 100% · Shift: 각도/정비율 고정 · 편집하면 자동 복사".into(),
                 };
                 ui.label(msg);
             });
