@@ -1,0 +1,27 @@
+[package]
+name = "pb-player"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# 화면(패널·목록)은 pb-capture 편집기와 같은 egui. 버전도 맞춰 같은 크레이트를 다시 빌드하지 않게 한다.
+eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts"] }
+egui = { version = "0.38.0", default-features = false }
+raw-window-handle = "0.6"
+# pb-browser와 같은 windows 버전(0.62)을 써서 같은 크레이트를 두 번 빌드하지 않게 한다.
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Input_Ime",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+pb-build = { path = "../../crates/pb-build" }
