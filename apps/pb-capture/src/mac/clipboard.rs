@@ -10,6 +10,11 @@ use objc2_foundation::{NSData, NSString};
 
 use crate::util::HWND;
 
+/// 클립보드에 넣는다 (클립보드 관리 앱 기록에도 남김)
+pub fn copy_bgra(owner: HWND, w: i32, h: i32, px: &[u32]) -> Result<(), String> {
+    copy_bgra_ex(owner, w, h, px, true).map(|_| ())
+}
+
 /// `history`가 false면 클립보드 관리 앱의 기록에서 빠지게 표시한다. 넣은 뒤의 순번을 돌려준다.
 pub fn copy_bgra_ex(_owner: HWND, w: i32, h: i32, px: &[u32], history: bool) -> Result<u32, String> {
     if w <= 0 || h <= 0 || px.len() != (w * h) as usize {

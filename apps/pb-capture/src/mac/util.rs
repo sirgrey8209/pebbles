@@ -96,3 +96,34 @@ fn alert(text: &str) {
     alert.setInformativeText(&NSString::from_str(text));
     alert.runModal();
 }
+
+/// 버튼 여러 개짜리 질문 창. 누른 버튼 번호(0부터)를 돌려준다. 메인 스레드가 아니면 마지막 버튼(취소 쪽)으로 본다.
+pub fn ask(title: &str, text: &str, buttons: &[&str]) -> usize {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationActivationPolicy};
+    use objc2_foundation::NSString;
+    let Some(mtm) = MainThreadMarker::new() else { return buttons.len().saturating_sub(1) };
+    let app = NSApplication::sharedApplication(mtm);
+    // 터미널·Finder에서 바로 띄운 실행 파일은 앱으로 취급되지 않아 창이 뒤에 숨을 수 있다
+    if app.activationPolicy() == NSApplicationActivationPolicy::Prohibited {
+        app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    }
+    #[allow(deprecated)]
+    app.activateIgnoringOtherApps(true);
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(title));
+    alert.setInformativeText(&NSString::from_str(text));
+    for b in buttons {
+        alert.addButtonWithTitle(&NSString::from_str(b));
+    }
+    let r = alert.runModal();
+    (r - NSAlertFirstButtonReturn).clamp(0, buttons.len() as isize - 1) as usize
+}
+
+/// 표준 출력에 쓴다 (`--mcp-setup` 같은 안내문)
+pub fn print_out(text: &str) {
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    let _ = out.write_all(text.as_bytes());
+    let _ = out.flush();
+}

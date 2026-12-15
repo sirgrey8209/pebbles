@@ -15,7 +15,6 @@ mod history;
 mod icons;
 #[cfg_attr(target_os = "macos", path = "../mac/ipc.rs")]
 pub mod ipc;
-#[cfg(windows)]
 pub mod mcp;
 mod raster;
 mod resize;

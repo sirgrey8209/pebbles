@@ -7,6 +7,8 @@
 //! - `--edit-history`             : 최근 히스토리로 편집기 (없으면 빈 편집기)
 //! - `--edit-entry <id>`          : 히스토리 항목 하나로 편집기
 //! - `--rec-host <x> <y>`         : 녹화 전용 프로세스 (상주 프로세스가 띄움)
+//! - `--install [--no-launch]` / `--uninstall [--yes]` : ~/Applications/pb-capture.app 설치·제거
+//! - `--mcp` / `--mcp-setup`      : MCP 서버 (표준입출력) / 등록 방법 안내
 //! - `--ipc-send <명령…>`         : 떠 있는 편집기에 명령 보내기 (점검용)
 //! - 점검용: `--raster-test [out.png]`, `--grab-test`, `--clip-test <png>`, `--overlay-test [--record]`, `--rec-test <초> [x y w h]`,
 //!   `--video-test [gen | gif <파일> | <mp4>]` (영상 읽기·내보내기)
@@ -63,6 +65,27 @@ pub fn main() {
         super::recorder::run_host(rest);
         return;
     }
+    if has("--install") {
+        // 묻지 않고 설치한 뒤 설치된 앱을 띄운다
+        match crate::install::install() {
+            Ok(()) if has("--no-launch") => println!("설치했어요: {}", crate::install::dir().display()),
+            Ok(()) => crate::install::launch_installed(),
+            Err(e) => crate::util::message_box(&format!("설치하지 못했어요.\n{e}")),
+        }
+        return;
+    }
+    if has("--uninstall") {
+        crate::install::uninstall(has("--yes"));
+        return;
+    }
+    if has("--mcp-setup") {
+        editor::mcp::print_setup();
+        return;
+    }
+    if has("--mcp") {
+        editor::mcp::run();
+        return;
+    }
     if let Some(id) = value("--edit-entry") {
         editor::run_entry(&id);
         return;
@@ -85,7 +108,11 @@ pub fn main() {
         editor::run_file(path.into());
         return;
     }
-    super::tray::run(has("--installed"));
+    let just_installed = has("--installed");
+    if !just_installed && crate::install::offer() {
+        return;
+    }
+    super::tray::run(just_installed);
 }
 
 /// `--overlay-test [--record]`: 오버레이를 1.5초 띄워 가운데 영역을 고른 모습을 보인다 (모양 점검, 조작 없음)

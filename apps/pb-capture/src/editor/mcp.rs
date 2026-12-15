@@ -17,13 +17,28 @@ use serde_json::{Value, json};
 use super::doc::{Annot, Frames, Shape};
 use super::history::{self, Entry, Kind};
 use super::{export, ipc, raster};
-use crate::{metrics, screen, targets, util};
+use crate::metrics;
+#[cfg(windows)]
+use crate::{screen, targets, util};
+
+// macOS: capture만 따로 (나머지는 이 파일 그대로)
+#[cfg(not(windows))]
+#[path = "../mac/mcp_capture.rs"]
+mod mac_capture;
+#[cfg(not(windows))]
+use mac_capture::capture;
 
 const DEFAULT_MAX_SIZE: u32 = 1600;
 
+#[cfg(windows)]
 const INSTRUCTIONS: &str = "pb-capture: 화면 캡처·표시 달기 도구. \
 결과는 사용자의 캡처 편집기와 같은 히스토리(최근 20개)에 id로 남는다. id를 생략하면 가장 최근 항목(보통 사용자가 방금 찍은 것)이다. \
 좌표: capture의 rect는 화면 좌표(물리 픽셀, 가상 데스크톱), edit의 좌표는 그 그림의 픽셀(왼쪽 위 0,0). \
+그림은 image: true로 요청할 때만 응답에 담긴다.";
+#[cfg(not(windows))]
+const INSTRUCTIONS: &str = "pb-capture: 화면 캡처·표시 달기 도구. \
+결과는 사용자의 캡처 편집기와 같은 히스토리(최근 20개)에 id로 남는다. id를 생략하면 가장 최근 항목(보통 사용자가 방금 찍은 것)이다. \
+좌표: capture의 rect는 화면 포인트(주 화면 왼쪽 위 0,0; Retina 화면은 그림 픽셀이 포인트의 2배), edit의 좌표는 그 그림의 픽셀(왼쪽 위 0,0). \
 그림은 image: true로 요청할 때만 응답에 담긴다.";
 
 /// 도구 하나의 결과: 정보(JSON 텍스트) + 요청했을 때만 그림(PNG)
@@ -33,12 +48,15 @@ struct Reply {
 }
 
 pub fn run() {
+    #[cfg(windows)]
     unsafe {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
     }
     metrics::log("mcp: start");
     // 클라이언트와 잇는 파이프를 자식(편집기)에게 물려주지 않는다.
     // 물려주면 MCP가 끝나도 편집기가 파이프를 쥐고 있어서 클라이언트가 끝을 못 알아챈다.
+    // (macOS는 자식을 띄울 때 표준입출력을 /dev/null로 바꾸므로 따로 할 일이 없다)
+    #[cfg(windows)]
     unsafe {
         use windows::Win32::Foundation::{HANDLE_FLAG_INHERIT, HANDLE_FLAGS, SetHandleInformation};
         use windows::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
@@ -211,6 +229,7 @@ fn call(params: &Value) -> Value {
 
 // ---------- capture ----------
 
+#[cfg(windows)]
 fn capture(args: &Value) -> Result<Reply, String> {
     // 떠 있는 편집기가 찍히지 않게 잠깐 숨긴다
     let hidden = ipc::send_raw("hide") == Some(1);
@@ -497,7 +516,7 @@ fn output(args: &Value) -> Result<Reply, String> {
     let (w, h, px) = render_entry(&e, &annots)?;
     match to {
         "clipboard" => {
-            crate::clipboard::copy_bgra(windows::Win32::Foundation::HWND::default(), w as i32, h as i32, &px)?;
+            crate::clipboard::copy_bgra(Default::default(), w as i32, h as i32, &px)?;
             Ok(Reply { info: json!({"id": e.id, "to": "clipboard", "width": w, "height": h}), png: None })
         }
         "png" => {
@@ -528,6 +547,7 @@ fn open_in_editor(e: &Entry) -> Result<Reply, String> {
         "existing"
     } else {
         let exe = std::env::current_exe().map_err(|err| err.to_string())?;
+        #[cfg(windows)]
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(windows::Win32::UI::WindowsAndMessaging::ASFW_ANY);
         }

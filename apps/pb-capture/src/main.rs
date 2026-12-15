@@ -21,7 +21,7 @@ mod handoff;
 mod hotkey;
 #[cfg(windows)]
 mod hotkey_ui;
-#[cfg(windows)]
+#[cfg_attr(target_os = "macos", path = "mac/install.rs")]
 mod install;
 mod metrics;
 #[cfg(windows)]
