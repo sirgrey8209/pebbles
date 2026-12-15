@@ -25,7 +25,10 @@ use egui::{
     CentralPanel, Color32, ColorImage, CursorIcon, Event, FontId, Frame, Key, Panel, PointerButton,
     Pos2, Rect, Sense, Slider, Stroke, StrokeKind, TextEdit, TextureHandle, TextureOptions, Vec2, pos2, vec2,
 };
+#[cfg(windows)]
 use windows::Win32::Foundation::HWND;
+#[cfg(not(windows))]
+use crate::util::HWND;
 
 use super::doc::{Annot, Doc, Frames, Shape, Tool};
 use super::export::{self, Kind};
@@ -388,6 +391,7 @@ impl EditorApp {
     /// 창을 그림에 딱 맞춘다: 캔버스 = 그림 × k (k ≤ 1, 작업 영역의 92% 안에 들어가게).
     /// 위 3줄·프레임 목록·재생바 같은 나머지 자리는 지금 화면에서 실제로 잰 값을 쓴다.
     /// 창 가운데는 그대로 두고 작업 영역 밖으로 나가지 않게 옮긴다.
+    #[cfg(windows)]
     fn snap_window(&mut self, frame: &eframe::Frame, ppp: f32) {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         use windows::Win32::Foundation::RECT;
@@ -440,6 +444,40 @@ impl EditorApp {
                 self.w, self.h, client.x, client.y, chrome.x, chrome.y
             ));
         }
+        self.fit_pending = true;
+        self.auto_fit = true;
+    }
+
+    /// macOS: 같은 계산을 egui가 아는 창·화면 크기(논리 좌표)로 한다. 창 테두리·제목 줄은 어림값.
+    #[cfg(not(windows))]
+    fn snap_window(&mut self, _frame: &eframe::Frame, ppp: f32) {
+        let ctx = self.egui_ctx.clone();
+        let (inner, outer, monitor) = ctx.input(|i| (i.viewport().inner_rect, i.viewport().outer_rect, i.viewport().monitor_size));
+        let (Some(inner), Some(monitor)) = (inner, monitor) else { return };
+        // 제목 줄 (outer를 모르면 macOS 기본 28pt)
+        let nc = outer.map_or(vec2(0.0, 28.0), |o| (o.size() - inner.size()).max(Vec2::ZERO));
+        // 메뉴 막대·Dock 자리는 정확히 모르므로 92%보다 조금 더 남긴다
+        let work = vec2(monitor.x, monitor.y - 25.0);
+        let chrome = (inner.size() - self.canvas.size()).max(Vec2::ZERO);
+        let avail = work * 0.9 - nc - chrome;
+        // k: 원본 픽셀 대비 화면 픽셀 비율 (1 = 100%)
+        let (iw, ih) = (self.w as f32 / ppp, self.h as f32 / ppp);
+        let k = (avail.x / iw).min(avail.y / ih).clamp(0.05, 1.0);
+        let canvas = vec2((iw * k).round(), (ih * k).round());
+        let client = vec2((canvas.x + chrome.x).max(self.toolbar_w + 16.0), (canvas.y + chrome.y).max(320.0));
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(client));
+        // 가운데는 그대로, 화면 밖으로 나가지 않게
+        if let Some(o) = outer {
+            let size = client + nc;
+            let c = o.center();
+            let x = (c.x - size.x * 0.5).clamp(0.0, (work.x - size.x).max(0.0));
+            let y = (c.y - size.y * 0.5).clamp(25.0, (25.0 + work.y - size.y).max(25.0));
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos2(x, y)));
+        }
+        metrics::log(&format!(
+            "editor snap: image {}x{} × {k:.3} → client {:.0}x{:.0} (chrome {:.0}x{:.0})",
+            self.w, self.h, client.x, client.y, chrome.x, chrome.y
+        ));
         self.fit_pending = true;
         self.auto_fit = true;
     }
@@ -2692,6 +2730,7 @@ impl eframe::App for EditorApp {
             ));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             // 트레이가 "show"/"hide"로 이 창을 다룰 수 있게
+            #[cfg(windows)]
             {
                 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
                 if let Ok(RawWindowHandle::Win32(h)) = frame.window_handle().map(|h| h.as_raw()) {
@@ -2861,6 +2900,7 @@ impl eframe::App for EditorApp {
 }
 
 /// 파일 열기 창 (PNG · MP4 · GIF). 취소하면 None.
+#[cfg(windows)]
 fn pick_file(owner: Option<HWND>) -> Option<PathBuf> {
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
@@ -2885,4 +2925,25 @@ fn pick_file(owner: Option<HWND>) -> Option<PathBuf> {
         CoTaskMemFree(Some(name.0 as *const _));
         s.map(PathBuf::from)
     }
+}
+
+/// macOS 파일 열기 창. 1단계는 동영상을 열 수 없으므로 PNG만 고른다. 취소하면 None.
+#[cfg(not(windows))]
+fn pick_file(_owner: Option<HWND>) -> Option<PathBuf> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
+    use objc2_foundation::{NSArray, NSString};
+    let mtm = MainThreadMarker::new()?;
+    let panel = NSOpenPanel::openPanel(mtm);
+    panel.setCanChooseFiles(true);
+    panel.setCanChooseDirectories(false);
+    panel.setAllowsMultipleSelection(false);
+    panel.setTitle(Some(&NSString::from_str("열기")));
+    #[allow(deprecated)]
+    panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&[NSString::from_str("png")])));
+    if panel.runModal() != NSModalResponseOK {
+        return None;
+    }
+    let url = panel.URLs().firstObject()?;
+    url.path().map(|p| PathBuf::from(p.to_string()))
 }

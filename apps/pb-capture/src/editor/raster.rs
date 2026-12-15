@@ -27,6 +27,7 @@ impl Sprite {
 }
 
 /// 표시 텍스트용 글꼴 (맑은 고딕 Bold, 없으면 Regular)
+#[cfg(windows)]
 fn text_font() -> Option<&'static FontVec> {
     static FONT: OnceLock<Option<FontVec>> = OnceLock::new();
     FONT.get_or_init(|| {
@@ -35,6 +36,19 @@ fn text_font() -> Option<&'static FontVec> {
             .iter()
             .find_map(|f| std::fs::read(dir.join(f)).ok())
             .and_then(|b| FontVec::try_from_vec(b).ok())
+    })
+    .as_ref()
+}
+
+/// 표시 텍스트용 글꼴 (macOS: Apple SD Gothic Neo Bold = 글꼴 모음의 6번, 없으면 0번 Regular)
+#[cfg(not(windows))]
+fn text_font() -> Option<&'static FontVec> {
+    static FONT: OnceLock<Option<FontVec>> = OnceLock::new();
+    FONT.get_or_init(|| {
+        let bytes = std::fs::read("/System/Library/Fonts/AppleSDGothicNeo.ttc").ok()?;
+        FontVec::try_from_vec_and_index(bytes.clone(), 6)
+            .or_else(|_| FontVec::try_from_vec_and_index(bytes, 0))
+            .ok()
     })
     .as_ref()
 }

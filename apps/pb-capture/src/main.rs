@@ -5,46 +5,88 @@
 //!   - 길게: 라이브 영역 선택 → 녹화(MP4) → 다시 짧게 누르면 정지
 //! 성능 측정값은 %LOCALAPPDATA%\pebbles\capture\prototype.log 에 남긴다.
 
-#![windows_subsystem = "windows"]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[cfg(windows)]
 mod audio;
+#[cfg(windows)]
 mod autostart;
+#[cfg_attr(target_os = "macos", path = "mac/clipboard.rs")]
 mod clipboard;
 mod editor;
+#[cfg(windows)]
 mod flow;
 mod handoff;
+#[cfg(windows)]
 mod hotkey;
+#[cfg(windows)]
 mod hotkey_ui;
+#[cfg(windows)]
 mod install;
 mod metrics;
+#[cfg(windows)]
 mod overlay;
+#[cfg(windows)]
 mod rec_ui;
+#[cfg(windows)]
 mod recorder;
+#[cfg(windows)]
 mod screen;
+#[cfg(windows)]
 mod selftest;
+#[cfg(windows)]
 mod settings;
+#[cfg(windows)]
 mod targets;
+#[cfg_attr(target_os = "macos", path = "mac/util.rs")]
 mod util;
+// macOS 진입점 (1단계: 편집기만)
+#[cfg(target_os = "macos")]
+#[path = "mac/entry.rs"]
+mod entry;
 
+#[cfg(windows)]
 use windows::Win32::Foundation::*;
+#[cfg(windows)]
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+#[cfg(windows)]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+#[cfg(windows)]
 use windows::Win32::System::Threading::CreateMutexW;
+#[cfg(windows)]
 use windows::Win32::UI::HiDpi::*;
+#[cfg(windows)]
 use windows::Win32::UI::Shell::*;
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::*;
+#[cfg(windows)]
 use windows::core::*;
 
+#[cfg(windows)]
 const WM_TRAY: u32 = WM_APP + 1;
+#[cfg(windows)]
 const TRAY_UID: u32 = 1;
+#[cfg(windows)]
 const TIMER_IDLE_MEM: usize = 1;
+#[cfg(windows)]
 const MENU_CAPTURE: usize = 100;
+#[cfg(windows)]
 const MENU_EXIT: usize = 101;
+#[cfg(windows)]
 const MENU_RECORD: usize = 102;
+#[cfg(windows)]
 const MENU_EDITOR: usize = 103;
+#[cfg(windows)]
 const MENU_AUTOSTART: usize = 104;
+#[cfg(windows)]
 const MENU_HOTKEY: usize = 105;
 
+#[cfg(target_os = "macos")]
+fn main() {
+    entry::main();
+}
+
+#[cfg(windows)]
 fn main() {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -221,6 +263,7 @@ fn main() {
     }
 }
 
+#[cfg(windows)]
 unsafe fn tray_data(host: HWND) -> NOTIFYICONDATAW {
     let mut nid = NOTIFYICONDATAW {
         cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
@@ -236,6 +279,7 @@ unsafe fn tray_data(host: HWND) -> NOTIFYICONDATAW {
 }
 
 /// 트레이 풍선 알림
+#[cfg(windows)]
 fn notify(host: HWND, title: &str, text: &str) {
     unsafe {
         let mut nid = tray_data(host);
@@ -247,6 +291,7 @@ fn notify(host: HWND, title: &str, text: &str) {
     }
 }
 
+#[cfg(windows)]
 unsafe fn add_tray(host: HWND) {
     unsafe {
         let nid = tray_data(host);
@@ -254,6 +299,7 @@ unsafe fn add_tray(host: HWND) {
     }
 }
 
+#[cfg(windows)]
 unsafe fn remove_tray(host: HWND) {
     unsafe {
         let nid = tray_data(host);
@@ -261,6 +307,7 @@ unsafe fn remove_tray(host: HWND) {
     }
 }
 
+#[cfg(windows)]
 unsafe fn show_tray_menu(host: HWND) {
     unsafe {
         let menu = CreatePopupMenu().unwrap();
@@ -323,12 +370,14 @@ unsafe fn show_tray_menu(host: HWND) {
 }
 
 /// 트레이 클릭·메뉴: 편집기 열기 (히스토리가 없으면 빈 편집기)
+#[cfg(windows)]
 fn open_editor() {
     if !editor::show_or_launch() {
         metrics::log("tray: 편집기를 띄우지 못함");
     }
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         match msg {

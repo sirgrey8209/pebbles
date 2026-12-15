@@ -62,6 +62,13 @@ pub fn root() -> PathBuf {
     crate::metrics::log_path().with_file_name("history")
 }
 
+#[cfg(not(windows))]
+fn new_id() -> String {
+    let (y, mo, d, h, mi, s, ms) = crate::util::local_parts();
+    format!("{y:04}{mo:02}{d:02}-{h:02}{mi:02}{s:02}-{ms:03}")
+}
+
+#[cfg(windows)]
 fn new_id() -> String {
     let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
     format!(

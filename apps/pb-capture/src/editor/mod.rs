@@ -8,23 +8,33 @@
 
 mod app;
 mod doc;
+// macOS 1단계: 동영상 읽기·내보내기는 자리만 (mac/ 아래 파일)
+#[cfg_attr(target_os = "macos", path = "../mac/export.rs")]
 mod export;
 mod history;
 mod icons;
+#[cfg_attr(target_os = "macos", path = "../mac/ipc.rs")]
 pub mod ipc;
+#[cfg(windows)]
 pub mod mcp;
 mod raster;
+mod resize;
 pub mod save;
+#[cfg_attr(target_os = "macos", path = "../mac/video.rs")]
 mod video;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+#[cfg(windows)]
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::{audio, handoff, metrics, util};
+#[cfg(windows)]
+use crate::audio;
+use crate::{handoff, metrics, util};
 
 /// 편집기에 띄울 문서 하나 (새 캡처·새 녹화·히스토리 항목)
 pub struct Opened {
@@ -105,6 +115,7 @@ pub fn open_file(path: &std::path::Path) -> Result<Option<Opened>, String> {
 /// GIF → 히스토리 항목 폴더의 source.mp4 (백그라운드)
 fn start_gif(path: PathBuf) {
     std::thread::spawn(move || {
+        #[cfg(windows)]
         unsafe {
             let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
         }
@@ -203,10 +214,13 @@ pub fn title(o_src: &app::Source) -> String {
 /// 처음 창 크기 어림값: 100% + 도구 줄 자리, 화면의 85%를 넘지 않게 (논리 좌표).
 /// 첫 화면을 그린 뒤 실제로 잰 크기로 그림에 딱 맞춘다 (`EditorApp::snap_window`).
 pub fn window_inner(w: u32, h: u32, is_video: bool) -> [f32; 2] {
+    #[cfg(windows)]
     let (scale, sw, sh) = unsafe {
         let s = GetDpiForSystem().max(96) as f32 / 96.0;
         (s, GetSystemMetrics(SM_CXSCREEN) as f32 / s, GetSystemMetrics(SM_CYSCREEN) as f32 / s)
     };
+    #[cfg(not(windows))]
+    let (scale, sw, sh) = util::screen_metrics();
     // 녹화: 왼쪽 프레임 목록 + 아래 재생바
     let (min_w, extra_w, extra_h) = if is_video { (980.0f32.min(sw * 0.85), 210.0, 60.0) } else { (640.0, 0.0, 0.0) };
     [
@@ -217,8 +231,10 @@ pub fn window_inner(w: u32, h: u32, is_video: bool) -> [f32; 2] {
 }
 
 /// `size`: 녹화 프로세스가 알려 준 영상 크기 (없으면 파일에서 읽음)
+#[cfg(windows)]
 pub fn run(path: PathBuf, t_spawn: Option<u128>, is_video: bool, size: Option<(u32, u32)>) {
     let t_start = Instant::now();
+    #[cfg(windows)]
     unsafe {
         // 녹화는 나중에 들어올 수도 있으니 항상
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
@@ -236,9 +252,25 @@ pub fn run(path: PathBuf, t_spawn: Option<u128>, is_video: bool, size: Option<(u
     run_with(opened, t_start, t_spawn);
 }
 
+/// macOS `pb-capture <파일>`: 파일 하나를 새 히스토리 항목으로 열어 띄운다 (못 열면 알리고 빈 편집기)
+#[cfg(not(windows))]
+pub fn run_file(path: PathBuf) {
+    let t_start = Instant::now();
+    match open_file(&path) {
+        Ok(Some(o)) => run_with(o, t_start, None),
+        Ok(None) => run_with(empty(), t_start, None),
+        Err(e) => {
+            metrics::log(&format!("editor: 열기 실패 {}: {e}", path.display()));
+            util::message_box(&format!("{e}\n{}", path.display()));
+            run_with(empty(), t_start, None);
+        }
+    }
+}
+
 /// `--edit-history`: 트레이에서 편집기를 열 때. 가장 최근 히스토리 항목으로 띄운다 (못 여는 항목은 건너뜀, 없으면 빈 편집기).
 pub fn run_history() {
     let t_start = Instant::now();
+    #[cfg(windows)]
     unsafe {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
     }
@@ -255,6 +287,7 @@ pub fn run_history() {
 /// `--edit-entry <id>`: 히스토리 항목 하나로 띄운다 (MCP의 output to=editor)
 pub fn run_entry(id: &str) {
     let t_start = Instant::now();
+    #[cfg(windows)]
     unsafe {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
     }
@@ -273,6 +306,7 @@ pub fn run_entry(id: &str) {
 }
 
 /// 트레이에서 편집기 열기: 떠 있으면 앞으로, 없으면 최근 히스토리(없으면 빈 편집기)로 새로 띄운다.
+#[cfg(windows)]
 pub fn show_or_launch() -> bool {
     if ipc::send_to_existing("show") {
         return true;
@@ -333,6 +367,7 @@ fn run_with(opened: Opened, t_start: Instant, t_spawn: Option<u128>) {
         metrics::log(&format!("editor 실행 실패: {e}"));
         util::message_box(&format!("편집기를 띄우지 못했어요.\n{e}"));
     }
+    #[cfg(windows)]
     unsafe {
         if !clip_owner.is_invalid() {
             let _ = DestroyWindow(clip_owner);
@@ -342,6 +377,7 @@ fn run_with(opened: Opened, t_start: Instant, t_spawn: Option<u128>) {
 
 /// 떠 있는 편집기에 넘기고, 없으면 새로 띄운다. (트레이·녹화 프로세스에서 호출)
 /// `cmd`: ipc 명령, `args`: 새로 띄울 때의 인자
+#[cfg(windows)]
 pub fn open_or_spawn(cmd: &str, args: &[std::ffi::OsString]) -> std::io::Result<()> {
     let t = Instant::now();
     if ipc::send_to_existing(cmd) {
@@ -412,16 +448,21 @@ pub fn raster_test(out: &std::path::Path) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// 한글 UI를 위해 맑은 고딕을 대체 글꼴로 추가한다.
+/// 한글 UI를 위해 맑은 고딕(macOS는 Apple SD Gothic Neo)을 대체 글꼴로 추가한다.
 fn setup_fonts(ctx: &egui::Context) {
-    let dir = std::path::Path::new(&std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into())).join("Fonts");
-    let Ok(bytes) = std::fs::read(dir.join("malgun.ttf")) else {
+    #[cfg(windows)]
+    let font = {
+        let dir = std::path::Path::new(&std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into())).join("Fonts");
+        std::fs::read(dir.join("malgun.ttf")).map(egui::FontData::from_owned)
+    };
+    // 글꼴 모음(.ttc)의 0번 = Regular
+    #[cfg(not(windows))]
+    let font = std::fs::read("/System/Library/Fonts/AppleSDGothicNeo.ttc").map(egui::FontData::from_owned);
+    let Ok(font) = font else {
         return;
     };
     let mut fonts = egui::FontDefinitions::default();
-    fonts
-        .font_data
-        .insert("malgun".into(), Arc::new(egui::FontData::from_owned(bytes)));
+    fonts.font_data.insert("malgun".into(), Arc::new(font));
     for fam in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
         fonts.families.entry(fam).or_default().push("malgun".into());
     }
@@ -430,6 +471,7 @@ fn setup_fonts(ctx: &egui::Context) {
 
 /// `--video-test <mp4|gen>`: 녹화 편집 파이프라인을 UI 없이 점검한다 (목록·디코딩·소리·내보내기).
 /// `gen`이면 테스트 영상을 만들어 쓴다. 결과는 로그와 같은 폴더의 PNG로 남긴다.
+#[cfg(windows)]
 pub fn video_test(args: &[String]) {
     use std::sync::atomic::{AtomicBool, AtomicU32};
     unsafe {
@@ -651,6 +693,7 @@ pub fn video_test(args: &[String]) {
     log(format!("mem: {}", metrics::memory_summary()));
 }
 
+#[cfg(windows)]
 fn save_png_bgra(path: &std::path::Path, w: u32, h: u32, px: &[u32]) {
     let mut rgba = Vec::with_capacity(px.len() * 4);
     for p in px {

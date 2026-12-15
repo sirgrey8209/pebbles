@@ -3,9 +3,18 @@
 use std::io::Write;
 use std::path::PathBuf;
 
+#[cfg(windows)]
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
+#[cfg(windows)]
 use windows::Win32::System::Threading::GetCurrentProcess;
 
+#[cfg(not(windows))]
+pub fn log_path() -> PathBuf {
+    // macOS: ~/Library/Application Support/pebbles/capture
+    crate::util::data_dir().join("prototype.log")
+}
+
+#[cfg(windows)]
 pub fn log_path() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
@@ -28,7 +37,19 @@ pub fn log(msg: &str) {
     }
 }
 
+/// macOS: (최대 상주 메모리 MB, 0). 지금 값 대신 최대값이라 참고용.
+#[cfg(not(windows))]
+pub fn memory_mb() -> (f64, f64) {
+    let mut ru: libc::rusage = unsafe { std::mem::zeroed() };
+    if unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut ru) } != 0 {
+        return (0.0, 0.0);
+    }
+    // macOS의 ru_maxrss는 바이트 단위
+    (ru.ru_maxrss as f64 / 1048576.0, 0.0)
+}
+
 /// (작업 집합 MB, 전용 바이트 MB)
+#[cfg(windows)]
 pub fn memory_mb() -> (f64, f64) {
     unsafe {
         let mut c = PROCESS_MEMORY_COUNTERS_EX {

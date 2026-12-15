@@ -3,16 +3,24 @@
 //! 형식: "CMRAW1\0\0" | width u32 LE | height u32 LE | BGRA u32 LE * (w*h)
 //! PNG 인코딩 비용을 피하려고 원본 픽셀을 그대로 쓴다. 편집기가 읽은 뒤 지운다.
 
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::io::Read;
+#[cfg(windows)]
+use std::io::Write;
+use std::path::Path;
+#[cfg(windows)]
+use std::path::PathBuf;
 
+#[cfg(windows)]
 use windows::Win32::Foundation::RECT;
 
+#[cfg(windows)]
 use crate::screen::Dib;
+#[cfg(windows)]
 use crate::util::*;
 
 const MAGIC: &[u8; 8] = b"CMRAW1\0\0";
 
+#[cfg(windows)]
 pub fn temp_dir() -> PathBuf {
     std::env::temp_dir().join("pb-capture")
 }
@@ -25,6 +33,7 @@ pub fn unix_ms() -> u128 {
 }
 
 /// Dib의 `r` 영역을 임시 파일로 쓴다.
+#[cfg(windows)]
 pub fn write_rect(src: &Dib, r: &RECT) -> std::io::Result<PathBuf> {
     let dir = temp_dir();
     std::fs::create_dir_all(&dir)?;
