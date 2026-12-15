@@ -8,7 +8,7 @@
 //! - `--edit-entry <id>`          : 히스토리 항목 하나로 편집기
 //! - `--rec-host <x> <y>`         : 녹화 전용 프로세스 (상주 프로세스가 띄움)
 //! - `--ipc-send <명령…>`         : 떠 있는 편집기에 명령 보내기 (점검용)
-//! - 점검용: `--raster-test [out.png]`, `--grab-test`, `--clip-test <png>`, `--overlay-test`
+//! - 점검용: `--raster-test [out.png]`, `--grab-test`, `--clip-test <png>`, `--overlay-test [--record]`, `--rec-test <초> [x y w h]`
 
 use crate::{editor, metrics};
 
@@ -48,6 +48,10 @@ pub fn main() {
                 std::process::exit(1);
             }
         }
+        return;
+    }
+    if let Some(rest) = after("--rec-test") {
+        super::recorder::run_test(rest);
         return;
     }
     if let Some(rest) = after("--rec-host") {
