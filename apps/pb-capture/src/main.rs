@@ -7,7 +7,7 @@
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-#[cfg(windows)]
+#[cfg_attr(target_os = "macos", path = "mac/audio.rs")]
 mod audio;
 #[cfg(windows)]
 mod autostart;

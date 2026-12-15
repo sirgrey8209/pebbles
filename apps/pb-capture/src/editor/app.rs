@@ -2940,7 +2940,7 @@ fn pick_file(_owner: Option<HWND>) -> Option<PathBuf> {
     panel.setAllowsMultipleSelection(false);
     panel.setTitle(Some(&NSString::from_str("열기")));
     #[allow(deprecated)]
-    panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&[NSString::from_str("png")])));
+    panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&["png", "mp4", "gif"].map(NSString::from_str))));
     if panel.runModal() != NSModalResponseOK {
         return None;
     }

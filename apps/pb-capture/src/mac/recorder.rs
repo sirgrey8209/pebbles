@@ -21,20 +21,16 @@ use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
-use objc2_av_foundation::{
-    AVAssetWriter, AVAssetWriterInput, AVFileTypeMPEG4, AVMediaTypeAudio, AVMediaTypeVideo, AVVideoAllowFrameReorderingKey,
-    AVVideoAverageBitRateKey, AVVideoCodecKey, AVVideoCodecTypeH264, AVVideoCompressionPropertiesKey,
-    AVVideoExpectedSourceFrameRateKey, AVVideoHeightKey, AVVideoMaxKeyFrameIntervalKey, AVVideoProfileLevelH264HighAutoLevel,
-    AVVideoProfileLevelKey, AVVideoWidthKey,
-};
+use objc2_av_foundation::{AVAssetWriter, AVAssetWriterInput, AVFileTypeMPEG4, AVMediaTypeAudio, AVMediaTypeVideo};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_media::{CMSampleBuffer, CMTime};
-use objc2_foundation::{NSArray, NSCopying, NSDictionary, NSError, NSNumber, NSObject, NSObjectProtocol, NSString, NSURL};
+use objc2_foundation::{NSArray, NSDictionary, NSError, NSNumber, NSObject, NSObjectProtocol, NSString};
 use objc2_screen_capture_kit::{
     SCContentFilter, SCFrameStatus, SCShareableContent, SCStream, SCStreamConfiguration, SCStreamFrameInfoStatus,
     SCStreamOutput, SCStreamOutputType,
 };
 
+use super::av::{CMSampleBufferGetPresentationTimeStamp, CMSampleBufferGetSampleAttachmentsArray, err_text};
 use super::cg::{self, Rect};
 use crate::{handoff, metrics, util};
 
@@ -42,9 +38,7 @@ use crate::{handoff, metrics, util};
 unsafe extern "C" {
     fn CMClockGetHostTimeClock() -> *const c_void;
     fn CMClockGetTime(clock: *const c_void) -> CMTime;
-    fn CMSampleBufferGetPresentationTimeStamp(sbuf: &CMSampleBuffer) -> CMTime;
     fn CMSampleBufferIsValid(sbuf: &CMSampleBuffer) -> u8;
-    fn CMSampleBufferGetSampleAttachmentsArray(sbuf: &CMSampleBuffer, create: u8) -> *const c_void;
     fn CMTimeCompare(a: CMTime, b: CMTime) -> i32;
     fn CMTimeGetSeconds(t: CMTime) -> f64;
 }
@@ -197,28 +191,6 @@ fn on_sample(sink: &Mutex<Sink>, sample: &CMSampleBuffer, kind: SCStreamOutputTy
 
 // ---------- 녹화 ----------
 
-fn num_i(v: i64) -> Retained<AnyObject> {
-    Retained::into_super(Retained::into_super(Retained::into_super(NSNumber::new_i64(v))))
-}
-
-fn num_f(v: f64) -> Retained<AnyObject> {
-    Retained::into_super(Retained::into_super(Retained::into_super(NSNumber::new_f64(v))))
-}
-
-fn s_obj(s: &NSString) -> Retained<AnyObject> {
-    Retained::into_super(Retained::into_super(s.copy()))
-}
-
-fn dict(pairs: Vec<(&NSString, Retained<AnyObject>)>) -> Retained<NSDictionary<NSString, AnyObject>> {
-    let keys: Vec<&NSString> = pairs.iter().map(|p| p.0).collect();
-    let vals: Vec<Retained<AnyObject>> = pairs.into_iter().map(|p| p.1).collect();
-    NSDictionary::from_retained_objects(&keys, &vals)
-}
-
-fn err_text(e: Option<&NSError>) -> String {
-    e.map_or_else(|| "알 수 없는 오류".into(), |e| e.localizedDescription().to_string())
-}
-
 pub struct Recorder {
     stream: Retained<SCStream>,
     sink: Arc<Mutex<Sink>>,
@@ -271,41 +243,18 @@ pub fn start(region: Rect, content: Option<Retained<SCShareableContent>>) -> Res
 
     // 쓰는 쪽
     let path = out_path()?;
-    let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+    let url = super::av::file_url(&path);
     let writer = unsafe { AVAssetWriter::assetWriterWithURL_fileType_error(&url, AVFileTypeMPEG4.unwrap()) }
         .map_err(|e| format!("파일을 만들지 못했어요: {}", err_text(Some(&e))))?;
     let bitrate = ((w as f64 * h as f64 * fps * 0.2) as i64).clamp(8_000_000, 200_000_000);
-    let gop = (fps * 0.5).round().max(1.0) as i64;
-    let props = unsafe {
-        dict(vec![
-            (AVVideoAverageBitRateKey.unwrap(), num_i(bitrate)),
-            (AVVideoMaxKeyFrameIntervalKey.unwrap(), num_i(gop)),
-            (&NSString::from_str("MaxKeyFrameIntervalDuration"), num_f(0.5)),
-            (AVVideoAllowFrameReorderingKey.unwrap(), num_i(0)),
-            (AVVideoProfileLevelKey.unwrap(), s_obj(AVVideoProfileLevelH264HighAutoLevel.unwrap())),
-            (AVVideoExpectedSourceFrameRateKey.unwrap(), num_f(fps)),
-        ])
-    };
-    let vsettings = unsafe {
-        dict(vec![
-            (AVVideoCodecKey.unwrap(), s_obj(AVVideoCodecTypeH264.unwrap())),
-            (AVVideoWidthKey.unwrap(), num_i(w as i64)),
-            (AVVideoHeightKey.unwrap(), num_i(h as i64)),
-            (AVVideoCompressionPropertiesKey.unwrap(), Retained::into_super(Retained::into_super(props))),
-        ])
-    };
+    let vsettings = super::av::h264_settings(w, h, fps, bitrate);
     let video = unsafe { AVAssetWriterInput::assetWriterInputWithMediaType_outputSettings(AVMediaTypeVideo.unwrap(), Some(&vsettings)) };
     unsafe { video.setExpectsMediaDataInRealTime(true) };
     if !unsafe { writer.canAddInput(&video) } {
         return Err("영상 인코더를 쓸 수 없어요".into());
     }
     unsafe { writer.addInput(&video) };
-    let asettings = dict(vec![
-        (&NSString::from_str("AVFormatIDKey"), num_i(u32::from_be_bytes(*b"aac ") as i64)),
-        (&NSString::from_str("AVSampleRateKey"), num_f(48_000.0)),
-        (&NSString::from_str("AVNumberOfChannelsKey"), num_i(2)),
-        (&NSString::from_str("AVEncoderBitRateKey"), num_i(192_000)),
-    ]);
+    let asettings = super::av::aac_settings();
     let audio = unsafe { AVAssetWriterInput::assetWriterInputWithMediaType_outputSettings(AVMediaTypeAudio.unwrap(), Some(&asettings)) };
     unsafe { audio.setExpectsMediaDataInRealTime(true) };
     let audio = if unsafe { writer.canAddInput(&audio) } {

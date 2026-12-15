@@ -8,7 +8,7 @@
 
 mod app;
 mod doc;
-// macOS 1단계: 동영상 읽기·내보내기는 자리만 (mac/ 아래 파일)
+// macOS: 동영상 읽기·내보내기는 AVFoundation 구현 (mac/ 아래 파일)
 #[cfg_attr(target_os = "macos", path = "../mac/export.rs")]
 mod export;
 mod history;
@@ -32,7 +32,6 @@ use windows::Win32::UI::HiDpi::GetDpiForSystem;
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-#[cfg(windows)]
 use crate::audio;
 use crate::{handoff, metrics, util};
 
@@ -470,9 +469,9 @@ fn setup_fonts(ctx: &egui::Context) {
 
 /// `--video-test <mp4|gen>`: 녹화 편집 파이프라인을 UI 없이 점검한다 (목록·디코딩·소리·내보내기).
 /// `gen`이면 테스트 영상을 만들어 쓴다. 결과는 로그와 같은 폴더의 PNG로 남긴다.
-#[cfg(windows)]
 pub fn video_test(args: &[String]) {
     use std::sync::atomic::{AtomicBool, AtomicU32};
+    #[cfg(windows)]
     unsafe {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
     }
@@ -692,7 +691,6 @@ pub fn video_test(args: &[String]) {
     log(format!("mem: {}", metrics::memory_summary()));
 }
 
-#[cfg(windows)]
 fn save_png_bgra(path: &std::path::Path, w: u32, h: u32, px: &[u32]) {
     let mut rgba = Vec::with_capacity(px.len() * 4);
     for p in px {
