@@ -1004,7 +1004,7 @@ impl EditorApp {
             self.commit_text();
             self.persist();
             if !ipc::request_capture() {
-                self.toast("캡처 마스터(트레이)가 실행 중이 아니에요");
+                self.toast("pebbles-capture(트레이)가 실행 중이 아니에요");
             }
         }
     }
@@ -2413,7 +2413,7 @@ impl EditorApp {
             self.open_dialog(&ctx);
         }
         if capture && !ipc::request_capture() {
-            self.toast("캡처 마스터(트레이)가 실행 중이 아니에요");
+            self.toast("pebbles-capture(트레이)가 실행 중이 아니에요");
         }
     }
 

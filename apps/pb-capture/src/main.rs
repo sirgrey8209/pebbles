@@ -1,4 +1,4 @@
-//! pb-capture 시제품
+//! pb-capture (트레이 표시 이름: pebbles-capture)
 //!
 //! 트레이 상주 → 전역 단축키(PrintScreen, 다른 앱이 쓰고 있으면 Ctrl+Alt+A)
 //!   - 짧게: 화면 정지 오버레이 → 드래그/클릭 → 클립보드 + 편집기
@@ -231,7 +231,7 @@ unsafe fn tray_data(host: HWND) -> NOTIFYICONDATAW {
     nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     nid.uCallbackMessage = WM_TRAY;
     nid.hIcon = util::app_icon(true);
-    util::copy_wstr(&mut nid.szTip, &format!("pb-capture 시제품 ({})", hotkey::label()));
+    util::copy_wstr(&mut nid.szTip, &format!("pebbles-capture ({})", hotkey::label()));
     nid
 }
 
