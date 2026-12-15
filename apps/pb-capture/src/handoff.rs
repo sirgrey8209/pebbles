@@ -3,12 +3,8 @@
 //! 형식: "CMRAW1\0\0" | width u32 LE | height u32 LE | BGRA u32 LE * (w*h)
 //! PNG 인코딩 비용을 피하려고 원본 픽셀을 그대로 쓴다. 편집기가 읽은 뒤 지운다.
 
-use std::io::Read;
-#[cfg(windows)]
-use std::io::Write;
-use std::path::Path;
-#[cfg(windows)]
-use std::path::PathBuf;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 
 #[cfg(windows)]
 use windows::Win32::Foundation::RECT;
@@ -20,7 +16,6 @@ use crate::util::*;
 
 const MAGIC: &[u8; 8] = b"CMRAW1\0\0";
 
-#[cfg(windows)]
 pub fn temp_dir() -> PathBuf {
     std::env::temp_dir().join("pb-capture")
 }
@@ -49,6 +44,23 @@ pub fn write_rect(src: &Dib, r: &RECT) -> std::io::Result<PathBuf> {
         for p in row {
             buf.extend_from_slice(&p.to_le_bytes());
         }
+    }
+    std::fs::File::create(&path)?.write_all(&buf)?;
+    Ok(path)
+}
+
+/// macOS: 잘라 둔 BGRA 픽셀(w*h)을 임시 파일로 쓴다 (Windows는 `write_rect`가 Dib에서 바로 쓴다)
+#[cfg(not(windows))]
+pub fn write_px(w: u32, h: u32, px: &[u32]) -> std::io::Result<PathBuf> {
+    let dir = temp_dir();
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("cap-{}-{}.raw", std::process::id(), unix_ms()));
+    let mut buf = Vec::with_capacity(16 + px.len() * 4);
+    buf.extend_from_slice(MAGIC);
+    buf.extend_from_slice(&w.to_le_bytes());
+    buf.extend_from_slice(&h.to_le_bytes());
+    for p in px {
+        buf.extend_from_slice(&p.to_le_bytes());
     }
     std::fs::File::create(&path)?.write_all(&buf)?;
     Ok(path)

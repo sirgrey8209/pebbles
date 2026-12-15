@@ -231,7 +231,6 @@ pub fn window_inner(w: u32, h: u32, is_video: bool) -> [f32; 2] {
 }
 
 /// `size`: 녹화 프로세스가 알려 준 영상 크기 (없으면 파일에서 읽음)
-#[cfg(windows)]
 pub fn run(path: PathBuf, t_spawn: Option<u128>, is_video: bool, size: Option<(u32, u32)>) {
     let t_start = Instant::now();
     #[cfg(windows)]

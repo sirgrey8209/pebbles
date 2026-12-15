@@ -34,16 +34,14 @@ mod recorder;
 mod screen;
 #[cfg(windows)]
 mod selftest;
-#[cfg(windows)]
 mod settings;
 #[cfg(windows)]
 mod targets;
 #[cfg_attr(target_os = "macos", path = "mac/util.rs")]
 mod util;
-// macOS 진입점 (1단계: 편집기만)
+// macOS 전용 (진입점·트레이·캡처·녹화)
 #[cfg(target_os = "macos")]
-#[path = "mac/entry.rs"]
-mod entry;
+mod mac;
 
 #[cfg(windows)]
 use windows::Win32::Foundation::*;
@@ -83,7 +81,7 @@ const MENU_HOTKEY: usize = 105;
 
 #[cfg(target_os = "macos")]
 fn main() {
-    entry::main();
+    mac::entry::main();
 }
 
 #[cfg(windows)]

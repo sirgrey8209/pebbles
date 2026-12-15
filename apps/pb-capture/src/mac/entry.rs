@@ -1,18 +1,30 @@
-//! macOS 진입점 (1단계: 편집기만)
+//! macOS 진입점 (Windows는 `src/main.rs`, 같은 인자)
 //!
-//! - `pb-capture`                 : 최근 히스토리로 편집기 (없으면 빈 편집기)
-//! - `pb-capture <그림.png>`      : 그 PNG를 열어 편집 (새 히스토리 항목)
-//! - `pb-capture --edit-entry <id>`: 히스토리 항목 하나로 편집기
-//! - `pb-capture --raster-test [out.png]`: 표시 도형 래스터 점검 (창 없음)
-//!
-//! 찍기는 아직 macOS 기본 스크린샷(Cmd+Shift+4 등)을 쓰고, 찍은 PNG를 열어 표시를 그린다.
+//! - (인자 없음)                  : 메뉴 막대 상주 (단축키 · 영역 캡처 · 녹화)
+//! - `<그림.png>`                 : 그 파일을 편집기로 연다 (Finder에서 넘긴 경우 등)
+//! - `--edit <raw> [--t ms]`      : 오버레이가 넘긴 캡처로 편집기
+//! - `--edit-video <mp4> [--size WxH] [--t ms]` : 녹화 프로세스가 넘긴 녹화로 편집기
+//! - `--edit-history`             : 최근 히스토리로 편집기 (없으면 빈 편집기)
+//! - `--edit-entry <id>`          : 히스토리 항목 하나로 편집기
+//! - `--rec-host <x> <y>`         : 녹화 전용 프로세스 (상주 프로세스가 띄움)
+//! - `--ipc-send <명령…>`         : 떠 있는 편집기에 명령 보내기 (점검용)
+//! - 점검용: `--raster-test [out.png]`, `--grab-test`, `--clip-test <png>`, `--overlay-test`
 
 use crate::{editor, metrics};
 
 pub fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if let Some(i) = args.iter().position(|a| a == "--raster-test") {
-        let out = args.get(i + 1).cloned().unwrap_or_else(|| "raster-test.png".into());
+    let has = |f: &str| args.iter().any(|a| a == f);
+    let after = |f: &str| args.iter().position(|a| a == f).map(|i| &args[i + 1..]);
+    let value = |f: &str| after(f).and_then(|r| r.first().cloned());
+
+    if let Some(rest) = after("--ipc-send") {
+        let ok = editor::ipc::send_to_existing(&rest.join("\t"));
+        metrics::log(&format!("ipc-send {rest:?}: {ok}"));
+        return;
+    }
+    if let Some(out) = after("--raster-test") {
+        let out = out.first().cloned().unwrap_or_else(|| "raster-test.png".into());
         if let Err(e) = editor::raster_test(std::path::Path::new(&out)) {
             metrics::log(&format!("raster-test 실패: {e}"));
             eprintln!("raster-test 실패: {e}");
@@ -20,9 +32,16 @@ pub fn main() {
         }
         return;
     }
-    if let Some(i) = args.iter().position(|a| a == "--clip-test") {
-        let Some(path) = args.get(i + 1) else { return };
-        match clip_test(std::path::Path::new(path)) {
+    if has("--grab-test") {
+        grab_test();
+        return;
+    }
+    if has("--overlay-test") {
+        overlay_test(has("--record"));
+        return;
+    }
+    if let Some(path) = value("--clip-test") {
+        match clip_test(std::path::Path::new(&path)) {
             Ok(msg) => println!("{msg}"),
             Err(e) => {
                 eprintln!("clip-test 실패: {e}");
@@ -31,17 +50,47 @@ pub fn main() {
         }
         return;
     }
-    if let Some(i) = args.iter().position(|a| a == "--edit-entry") {
-        if let Some(id) = args.get(i + 1) {
-            editor::run_entry(id);
-        }
+    if let Some(rest) = after("--rec-host") {
+        super::recorder::run_host(rest);
         return;
+    }
+    if let Some(id) = value("--edit-entry") {
+        editor::run_entry(&id);
+        return;
+    }
+    if has("--edit-history") {
+        editor::run_history();
+        return;
+    }
+    for flag in ["--edit", "--edit-video"] {
+        if let Some(path) = value(flag) {
+            let t_spawn = value("--t").and_then(|s| s.parse().ok());
+            let size = value("--size")
+                .and_then(|s| s.split_once('x').map(|(w, h)| (w.to_string(), h.to_string())))
+                .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
+            editor::run(path.into(), t_spawn, flag == "--edit-video", size);
+            return;
+        }
     }
     if let Some(path) = args.iter().find(|a| !a.starts_with("--")) {
         editor::run_file(path.into());
         return;
     }
-    editor::run_history();
+    super::tray::run(has("--installed"));
+}
+
+/// `--overlay-test [--record]`: 오버레이를 1.5초 띄워 가운데 영역을 고른 모습을 보인다 (모양 점검, 조작 없음)
+fn overlay_test(record: bool) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+    let mtm = MainThreadMarker::new().unwrap();
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    let b = unsafe { super::cg::CGDisplayBounds(super::cg::CGMainDisplayID()) };
+    let r = super::cg::Rect::new(b.size.w * 0.3, b.size.h * 0.35, b.size.w * 0.4, b.size.h * 0.3);
+    super::rt::after_ms(100, move || super::overlay::show_for_test(record, r));
+    super::rt::after_ms(2200, || std::process::exit(0));
+    app.run();
 }
 
 /// `--clip-test <그림.png>`: 창 없이 복사·저장 경로를 점검한다.
@@ -84,4 +133,26 @@ fn clip_test(path: &std::path::Path) -> Result<String, String> {
     let saved = crate::editor::save::save_png(w, h, &rgba)?;
     out.push(format!("saved {}", saved.display()));
     Ok(out.join("\n"))
+}
+
+/// `--grab-test`: 화면을 찍어 화면마다 PNG로 남긴다 (임시 폴더/pb-capture). 권한·속도 점검용.
+fn grab_test() {
+    if !super::screen::ensure_permission() {
+        println!("화면 기록 권한이 없어요 (시스템 설정 › 개인정보 보호 및 보안 › 화면 및 시스템 오디오 기록)");
+    }
+    for round in 0..3 {
+        let t = std::time::Instant::now();
+        match super::screen::grab() {
+            Ok(f) => {
+                println!("round {round}: {:.1}ms", metrics::ms(t));
+                if round == 0 {
+                    for s in &f.shots {
+                        let lit = s.px.iter().filter(|p| *p & 0xFFFFFF != 0).count() * 100 / s.px.len().max(1);
+                        println!("  display {} bounds {:?} scale {} {}x{} 검지 않은 픽셀 {lit}%", s.display, s.bounds, s.scale, s.w, s.h);
+                    }
+                }
+            }
+            Err(e) => println!("round {round}: 실패 {e}"),
+        }
+    }
 }
