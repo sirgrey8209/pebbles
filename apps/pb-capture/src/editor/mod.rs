@@ -6,6 +6,7 @@
 //! 상주 프로세스를 가볍게 유지하려고 편집기는 별도 프로세스로 띄운다.
 //! 닫으면 프로세스가 끝나므로 메모리를 전부 돌려준다.
 
+pub mod agent_rec;
 mod app;
 mod doc;
 mod export;
@@ -602,6 +603,7 @@ pub fn video_test(args: &[String]) {
             out_w,
             out_h,
             annots: annots.clone(),
+            fps: None,
         };
         let t = Instant::now();
         let progress = Arc::new(AtomicU32::new(0));

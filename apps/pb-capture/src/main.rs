@@ -82,6 +82,14 @@ fn main() {
         editor::video_test(&args[i + 1..]);
         return;
     }
+    // 에이전트용 녹화: --record [--target ..] [--seconds ..] [--detach] / --record-stop [id]
+    if let Some(i) = args.iter().position(|a| a == "--rec-worker") {
+        editor::agent_rec::worker(&args[i + 1..]);
+        return;
+    }
+    if args.iter().any(|a| a == "--record" || a == "--record-stop") {
+        std::process::exit(editor::agent_rec::cli(&args));
+    }
     if let Some(i) = args.iter().position(|a| a == "--rec-host") {
         recorder::run_host(&args[i + 1..]);
         return;

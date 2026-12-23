@@ -3,9 +3,9 @@
 //! Claude Code 같은 MCP 클라이언트가 자식 프로세스로 띄운다. 세션이 끝나면 프로세스째 사라진다.
 //! 트레이 상주 프로세스와는 따로 돌고, 결과는 편집기와 같은 히스토리에 남는다.
 //!
-//! 도구는 동사 4개로 묶는다: capture(찍기) · view(보기) · edit(고치기) · output(내보내기).
+//! 도구는 동사로 묶는다: capture(찍기) · record(녹화) · view(보기) · edit(고치기) · output(내보내기).
 //! 그림은 `image: true`일 때만 응답에 담는다 (기본은 id·크기·경로 같은 정보만).
-//! 1단계: 스크린샷만. 녹화·프레임은 2단계.
+//! 녹화는 파일만 만든다 (`agent_rec`). 히스토리의 녹화 항목 보기·편집은 아직 없음.
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
@@ -118,6 +118,30 @@ fn tools() -> Value {
             }
         },
         {
+            "name": "record",
+            "description": "화면을 녹화해 GIF/MP4 파일로 만든다 (히스토리에는 남기지 않음). \
+                            seconds만 주면 그만큼 녹화하고 결과를 기다린다. 두 단계: action: start로 시작(녹화가 실제로 시작된 뒤 응답) → 그 사이 다른 조작 → action: stop(rec_id). \
+                            대상 고르기는 capture와 같다 (capture list: true로 목록). 화면에 보이는 그대로 녹화하므로 가려진 부분은 가린 창이 찍히고, 마우스 커서도 찍힌다. \
+                            size는 상한: 원본이 더 크면 비율을 지켜 줄이고, 작으면 키우지 않고 원본 크기 그대로 (응답의 width·height·scaled로 확인). \
+                            녹화는 모니터 하나 안에서만 된다 (걸치면 대상이 많이 걸친 모니터 안으로 잘림). seconds 없이 start하면 stop이 오지 않을 때 120초에 스스로 멈춘다. \
+                            변환(특히 GIF)에 녹화 길이의 2~3배 시간이 걸릴 수 있다.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["start", "stop"], "description": "생략하면 seconds만큼 녹화하고 결과까지 기다림"},
+                    "rec_id": {"type": "string", "description": "stop할 녹화 (생략하면 가장 최근에 시작한 것)"},
+                    "target": {"type": "string", "description": "screen | monitor:<번호> | window:<제목 일부> | unity[:<창 제목 일부>] (Unity Game 뷰의 게임 화면)"},
+                    "rect": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4, "description": "[x, y, 너비, 높이] 화면 좌표. 주면 target 대신"},
+                    "seconds": {"type": "number", "description": "녹화 길이(초, 최대 600). start와 함께 주면 그 시간에 스스로 멈춤 (stop으로 먼저 멈출 수도 있음)"},
+                    "format": {"type": "string", "enum": ["gif", "mp4"], "description": "기본 gif"},
+                    "size": {"type": "string", "description": "출력 크기 상한, 예: \"1920x1080\" (생략하면 원본 크기)"},
+                    "fps": {"type": "integer", "description": "초당 프레임. GIF 기본 25 (GIF는 50·33·25·20·10이 정확함). MP4는 생략하면 원본 그대로(가변, 모니터 주사율까지)"},
+                    "out": {"type": "string", "description": "저장 경로 (생략하면 동영상\\pb-capture\\rec-<시각>.<형식>)"},
+                    "audio": {"type": "boolean", "description": "MP4에 시스템 소리 넣기 (기본 true, fps를 지정하면 넣지 않음)"},
+                }
+            }
+        },
+        {
             "name": "view",
             "description": "히스토리 항목의 정보(크기·종류·원본 경로·달린 표시 목록)를 본다. list: true면 최근 항목 목록. image: true면 표시를 합친 그림도 돌려준다.",
             "inputSchema": {
@@ -187,6 +211,7 @@ fn call(params: &Value) -> Value {
     let t = Instant::now();
     let r = match name {
         "capture" => capture(args),
+        "record" => super::agent_rec::mcp(args).map(|info| Reply { info, png: None }),
         "view" => view(args),
         "edit" => edit(args),
         "output" => output(args),
@@ -244,16 +269,48 @@ fn capture(args: &Value) -> Result<Reply, String> {
         });
     }
 
+    let rect_arg: Option<Vec<i32>> = args["rect"].as_array().map(|r| r.iter().filter_map(|x| x.as_i64()).map(|x| x as i32).collect());
+    let (rect, source) = pick_target(&frame, &snap, args["target"].as_str().unwrap_or("screen"), rect_arg.as_deref())?;
+    let (w, h) = (util::rect_w(&rect) as u32, util::rect_h(&rect) as u32);
+    let src = frame.bright.pixels();
+    let fw = frame.bright.w as usize;
+    let mut px = Vec::with_capacity((w * h) as usize);
+    for y in rect.top..rect.bottom {
+        let row = y as usize * fw;
+        px.extend(src[row + rect.left as usize..row + rect.right as usize].iter().map(|p| p | 0xFF00_0000));
+    }
+    drop(frame);
+
+    let e = history::create(Kind::Image, None, w, h).map_err(|e| format!("히스토리 저장 실패: {e}"))?;
+    history::write_png(&e.src, w, h, &px)?;
+    let _ = history::write_thumb(&e, w, h, &px);
+    Ok(Reply {
+        info: json!({
+            "id": e.id, "kind": "image", "width": w, "height": h, "source": source,
+            "rect": [rect.left + ox, rect.top + oy, w, h], "path": e.src.display().to_string(),
+        }),
+        png: want_image(args).then(|| scaled_png(&px, w, h, args)).transpose()?,
+    })
+}
+
+/// 찍을(녹화할) 영역을 고른다. 돌려주는 영역은 `frame` 기준 좌표(가상 데스크톱 왼쪽 위 0,0)이고 화면 안으로 잘린 것.
+/// `rect`: [x, y, 너비, 높이] 화면 좌표. 주면 `target` 대신 쓴다.
+pub(crate) fn pick_target(
+    frame: &screen::Frame,
+    snap: &targets::Targets,
+    target: &str,
+    rect: Option<&[i32]>,
+) -> Result<(windows::Win32::Foundation::RECT, String), String> {
+    let (ox, oy) = (frame.origin_x, frame.origin_y);
     let bounds = frame.bounds();
-    let (rect, source) = if let Some(r) = args["rect"].as_array() {
-        let v: Vec<i32> = r.iter().filter_map(|x| x.as_i64()).map(|x| x as i32).collect();
+    let (rect, source) = if let Some(v) = rect {
         if v.len() != 4 || v[2] <= 0 || v[3] <= 0 {
             return Err("rect는 [x, y, 너비, 높이]로 주세요".into());
         }
         let r = windows::Win32::Foundation::RECT { left: v[0] - ox, top: v[1] - oy, right: v[0] - ox + v[2], bottom: v[1] - oy + v[3] };
         (r, "rect".to_string())
     } else {
-        let target = args["target"].as_str().unwrap_or("screen").trim();
+        let target = target.trim();
         let (kind, arg) = target.split_once(':').map(|(k, a)| (k.trim(), a.trim())).unwrap_or((target, ""));
         let lower = arg.to_lowercase();
         let title_ok = |t: &str| lower.is_empty() || t.to_lowercase().contains(&lower);
@@ -291,26 +348,7 @@ fn capture(args: &Value) -> Result<Reply, String> {
     if util::rect_empty(&rect) {
         return Err("화면 밖 영역이에요".into());
     }
-    let (w, h) = (util::rect_w(&rect) as u32, util::rect_h(&rect) as u32);
-    let src = frame.bright.pixels();
-    let fw = frame.bright.w as usize;
-    let mut px = Vec::with_capacity((w * h) as usize);
-    for y in rect.top..rect.bottom {
-        let row = y as usize * fw;
-        px.extend(src[row + rect.left as usize..row + rect.right as usize].iter().map(|p| p | 0xFF00_0000));
-    }
-    drop(frame);
-
-    let e = history::create(Kind::Image, None, w, h).map_err(|e| format!("히스토리 저장 실패: {e}"))?;
-    history::write_png(&e.src, w, h, &px)?;
-    let _ = history::write_thumb(&e, w, h, &px);
-    Ok(Reply {
-        info: json!({
-            "id": e.id, "kind": "image", "width": w, "height": h, "source": source,
-            "rect": [rect.left + ox, rect.top + oy, w, h], "path": e.src.display().to_string(),
-        }),
-        png: want_image(args).then(|| scaled_png(&px, w, h, args)).transpose()?,
-    })
+    Ok((rect, source))
 }
 
 // ---------- view ----------
@@ -646,7 +684,8 @@ pub fn print_setup() {
          [다른 MCP 클라이언트] 설정 JSON:\n\
          {config}\n\
          \n\
-         도구: capture(찍기) · view(보기) · edit(표시) · output(클립보드·PNG·편집기)\n\
+         도구: capture(찍기) · record(녹화 GIF/MP4) · view(보기) · edit(표시) · output(클립보드·PNG·편집기)\n\
+         \x20 명령줄 녹화: \"{exe}\" --record --target unity --seconds 6 --size 1920x1080 --out x.gif\n\
          그림은 image: true로 요청할 때만 넘어갑니다.\n\
          설치한 경우 업데이트해도 경로가 같아서 다시 등록할 필요 없어요.\n\
          설치하지 않고 쓰는 exe라면, 다른 폴더로 옮겼을 때 다시 등록하세요.\n"

@@ -684,6 +684,11 @@ pub fn prepare(hmon: HMONITOR) -> Pending {
 impl Pending {
     /// 영역이 정해졌다. `region`은 화면 좌표.
     pub fn start(self, region: RECT) -> Result<Recorder> {
+        self.start_to(region, None)
+    }
+
+    /// `start`와 같고, `path`를 주면 기본 폴더(동영상\pb-capture) 대신 그 파일에 기록한다.
+    pub fn start_to(self, region: RECT, path: Option<PathBuf>) -> Result<Recorder> {
         let t = Instant::now();
         let target = monitor_of_rect(&region);
         let waited_from = metrics::ms(self.t);
@@ -705,8 +710,13 @@ impl Pending {
             "rec prepare: ready in {:.1}ms, waited {:.1}ms at release ({:.0}ms after prepare began)",
             prep.t_ready, t_join, waited_from
         ));
-        Recorder::arm(prep, region)
+        Recorder::arm(prep, region, path)
     }
+}
+
+/// 녹화 기본 폴더 (동영상\pb-capture)
+pub fn videos_dir() -> PathBuf {
+    util::known_folder(&FOLDERID_Videos, "Videos").join("pb-capture")
 }
 
 /// 녹화될 실제 영역 (모니터 안으로 자르고 짝수 크기로 맞춘 것). 녹화 프로세스와 같은 규칙.
@@ -722,7 +732,7 @@ pub fn effective_region(region: &RECT) -> RECT {
 }
 
 impl Recorder {
-    fn arm(mut prep: Prepared, region: RECT) -> Result<Recorder> {
+    fn arm(mut prep: Prepared, region: RECT, path: Option<PathBuf>) -> Result<Recorder> {
         let t = Instant::now();
         let mon = prep.mon;
         let r = util::rect_intersect(&region, &mon);
@@ -763,9 +773,11 @@ impl Recorder {
             })
             .collect::<Result<Vec<_>>>()?;
 
-        let dir = util::known_folder(&FOLDERID_Videos, "Videos").join("pb-capture");
-        let _ = std::fs::create_dir_all(&dir);
-        let path = util::unique_path(&dir, "rec", "mp4");
+        let path = path.unwrap_or_else(|| {
+            let dir = videos_dir();
+            let _ = std::fs::create_dir_all(&dir);
+            util::unique_path(&dir, "rec", "mp4")
+        });
         let hz = prep.hz;
 
         // 지금부터 프레임을 잘라 쌓는다. 첫 프레임은 놓은 순간의 화면 (= 마지막으로 받은 프레임)

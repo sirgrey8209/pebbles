@@ -47,6 +47,46 @@ pub struct Plan {
     pub out_w: u32,
     pub out_h: u32,
     pub annots: Vec<Annot>,
+    /// 초당 프레임 상한. 주면 그 간격마다 그 순간 보이는 프레임을 뽑는다 (연달아 같은 프레임은 하나로 합침).
+    /// GIF는 1/100초 단위라 간격을 1/100초로 반올림한다 (50·33·25·20·10이 정확히 맞음).
+    pub fps: Option<u32>,
+}
+
+/// 출력할 프레임과 시각: (원본 프레임 번호, 출력 시각, 길이) — 100ns
+pub fn schedule(idx: &Index, keep: &[usize], speed: f32, fps: Option<u32>, kind: Kind) -> Vec<(usize, i64, i64)> {
+    let mut list = Vec::with_capacity(keep.len());
+    let mut t = 0i64;
+    for &i in keep {
+        let d = ((idx.dur(i) as f64 / speed as f64) as i64).max(1);
+        list.push((i, t, d));
+        t += d;
+    }
+    let Some(fps) = fps.filter(|&f| f > 0) else { return list };
+    let end = t;
+    let step = match kind {
+        Kind::Gif => ((100.0 / fps as f64).round() as i64).max(2) * 100_000,
+        Kind::Mp4 => (10_000_000 / fps as i64).max(1),
+    };
+    let mut out: Vec<(usize, i64, i64)> = Vec::new();
+    let mut k = 0usize;
+    let mut tick = 0i64;
+    while tick < end {
+        // 이 순간 보이는 프레임
+        while k + 1 < list.len() && list[k + 1].1 <= tick {
+            k += 1;
+        }
+        let i = list[k].0;
+        match out.last_mut() {
+            Some(last) if last.0 == i => last.2 += step,
+            _ => out.push((i, tick, step)),
+        }
+        tick += step;
+    }
+    // 마지막 프레임은 원래 끝까지
+    if let Some(last) = out.last_mut() {
+        last.2 = (end - last.1).max(1);
+    }
+    out
 }
 
 pub struct Job {
@@ -121,21 +161,16 @@ fn run(plan: &Plan, progress: &AtomicU32, cancel: &AtomicBool) -> Result<PathBuf
     };
     let out = util::unique_path(&dir, "edit", ext);
 
-    // 출력 시각
-    let mut times = Vec::with_capacity(plan.keep.len());
-    let mut t = 0i64;
-    for &i in &plan.keep {
-        let d = ((idx.dur(i) as f64 / plan.speed as f64) as i64).max(1);
-        times.push((t, d));
-        t += d;
-    }
-    let end = t;
+    // 출력 프레임과 시각
+    let list = schedule(idx, &plan.keep, plan.speed, plan.fps, plan.kind);
+    let end = list.last().map(|l| l.1 + l.2).unwrap_or(0);
 
     let sprites: Vec<(Sprite, &Annot)> = plan.annots.iter().filter_map(|a| raster::render(a).map(|s| (s, a))).collect();
 
     let mut sink: Box<dyn Sink> = match plan.kind {
         Kind::Mp4 => {
-            let with_audio = plan.with_audio && idx.has_audio && (plan.speed - 1.0).abs() < 1e-3;
+            // fps를 지정해 다시 뽑으면 프레임 시각이 원본과 어긋나므로 소리는 넣지 않는다
+            let with_audio = plan.with_audio && idx.has_audio && (plan.speed - 1.0).abs() < 1e-3 && plan.fps.is_none();
             let pcm = if with_audio {
                 match read_audio(&plan.src) {
                     Ok(p) => Some(p),
@@ -148,20 +183,25 @@ fn run(plan: &Plan, progress: &AtomicU32, cancel: &AtomicBool) -> Result<PathBuf
                 None
             };
             let secs = (end as f64 / 1e7).max(0.001);
-            let fps = (plan.keep.len() as f64 / secs).clamp(1.0, 240.0);
+            let fps = (list.len() as f64 / secs).clamp(1.0, 240.0);
             Box::new(Mp4Sink::new(&out, plan.out_w, plan.out_h, fps, pcm, idx.clone()).map_err(|e| e.to_string())?)
         }
         Kind::Gif => Box::new(GifSink::new(&out, plan.out_w, plan.out_h)?),
     };
 
     let mut dec = Decoder::open(&plan.src, idx.clone()).map_err(|e| e.to_string())?;
-    for (k, &i) in plan.keep.iter().enumerate() {
+    // 단계별 시간 (ms): 읽기 · 합성/축소 · 쓰기
+    let (mut t_dec, mut t_img, mut t_out) = (0f64, 0f64, 0f64);
+    for (k, &(i, t, d)) in list.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             drop(sink);
             let _ = std::fs::remove_file(&out);
             return Err("취소했어요".into());
         }
+        let t1 = Instant::now();
         let px = fetch(&mut dec, idx, i)?;
+        t_dec += metrics::ms(t1);
+        let t1 = Instant::now();
         let parts: Vec<(&Sprite, egui::Vec2)> = sprites
             .iter()
             .filter(|(_, a)| a.visible_at(i))
@@ -169,11 +209,24 @@ fn run(plan: &Plan, progress: &AtomicU32, cancel: &AtomicBool) -> Result<PathBuf
             .collect();
         let comp = if parts.is_empty() { px } else { raster::composite(&px, idx.w, idx.h, &parts) };
         let scaled = resize(&comp, idx.w, idx.h, plan.out_w, plan.out_h);
-        let (t, d) = times[k];
+        t_img += metrics::ms(t1);
+        let t1 = Instant::now();
         sink.frame(&scaled, i, t, d)?;
-        progress.store(((k + 1) * 1000 / plan.keep.len()) as u32, Ordering::Relaxed);
+        t_out += metrics::ms(t1);
+        progress.store(((k + 1) * 1000 / list.len()) as u32, Ordering::Relaxed);
     }
+    let t1 = Instant::now();
     sink.finish(end)?;
+    t_out += metrics::ms(t1);
+    metrics::log(&format!(
+        "export {:?} {} frames {}x{}→{}x{}: decode {t_dec:.0}ms, compose/resize {t_img:.0}ms, write {t_out:.0}ms",
+        plan.kind,
+        list.len(),
+        idx.w,
+        idx.h,
+        plan.out_w,
+        plan.out_h
+    ));
     Ok(out)
 }
 
@@ -361,6 +414,9 @@ struct GifSink {
     prev: Option<Vec<u32>>,
     /// 아직 쓰지 않은 프레임 (화면, 시작 시각 1/100초)
     pending: Option<(Vec<u32>, i64)>,
+    /// 색 줄이기(가장 오래 걸림)를 여러 코어에서 하려고 모아 둔 프레임: (x, y, 너비, 높이, RGBA, 길이 1/100초)
+    batch: Vec<(u16, u16, u16, u16, Vec<u8>, u16)>,
+    threads: usize,
 }
 
 impl GifSink {
@@ -374,7 +430,37 @@ impl GifSink {
             h,
             prev: None,
             pending: None,
+            batch: Vec::new(),
+            threads: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 16),
         })
+    }
+
+    /// 모아 둔 프레임의 색을 나눠 줄이고 순서대로 쓴다
+    fn flush(&mut self) -> Result<(), String> {
+        let batch = std::mem::take(&mut self.batch);
+        if batch.is_empty() {
+            return Ok(());
+        }
+        let frames: Vec<gif::Frame<'static>> = std::thread::scope(|s| {
+            let handles: Vec<_> = batch
+                .into_iter()
+                .map(|(x, y, fw, fh, mut rgba, delay)| {
+                    s.spawn(move || {
+                        let mut f = gif::Frame::from_rgba_speed(fw, fh, &mut rgba, 10);
+                        f.left = x;
+                        f.top = y;
+                        f.delay = delay;
+                        f.dispose = gif::DisposalMethod::Keep;
+                        f
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().expect("gif 색 줄이기 스레드")).collect()
+        });
+        for f in &frames {
+            self.enc.write_frame(f).map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
 
     fn write(&mut self, px: Vec<u32>, delay_cs: i64) -> Result<(), String> {
@@ -410,13 +496,11 @@ impl GifSink {
                 rgba.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]);
             }
         }
-        let mut frame = gif::Frame::from_rgba_speed(fw as u16, fh as u16, &mut rgba, 10);
-        frame.left = x0 as u16;
-        frame.top = y0 as u16;
-        frame.delay = delay_cs.clamp(2, 65535) as u16;
-        frame.dispose = gif::DisposalMethod::Keep;
-        self.enc.write_frame(&frame).map_err(|e| e.to_string())?;
+        self.batch.push((x0 as u16, y0 as u16, fw as u16, fh as u16, rgba, delay_cs.clamp(2, 65535) as u16));
         self.prev = Some(px);
+        if self.batch.len() >= self.threads {
+            self.flush()?;
+        }
         Ok(())
     }
 }
@@ -443,7 +527,7 @@ impl Sink for GifSink {
         if let Some((px, cs)) = self.pending.take() {
             self.write(px, end / 100_000 - cs)?;
         }
-        Ok(())
+        self.flush()
     }
 }
 
@@ -583,38 +667,61 @@ pub fn resize(src: &[u32], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u32> {
     let (sw_, sh_, dw_, dh_) = (sw as usize, sh as usize, dw as usize, dh as usize);
     let wx = weights(sw, dw);
     let wy = weights(sh, dh);
+    // 큰 그림은 줄 단위로 나눠 여러 코어에서 (작은 그림은 스레드를 띄우는 비용이 더 큼)
+    let threads = if sw_ * sh_ < 1_000_000 {
+        1
+    } else {
+        std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 16)
+    };
     // 가로 먼저 → [sh][dw][3]
     let mut tmp = vec![0f32; sh_ * dw_ * 3];
-    for y in 0..sh_ {
-        let row = &src[y * sw_..(y + 1) * sw_];
-        for (x, (first, ws)) in wx.iter().enumerate() {
-            let (mut r, mut g, mut b) = (0f32, 0f32, 0f32);
-            for (k, w) in ws.iter().enumerate() {
-                let p = row[first + k];
-                r += ((p >> 16) & 0xFF) as f32 * w;
-                g += ((p >> 8) & 0xFF) as f32 * w;
-                b += (p & 0xFF) as f32 * w;
-            }
-            let o = (y * dw_ + x) * 3;
-            tmp[o] = r;
-            tmp[o + 1] = g;
-            tmp[o + 2] = b;
+    let rows = sh_.div_ceil(threads).max(1);
+    std::thread::scope(|s| {
+        for (c, chunk) in tmp.chunks_mut(rows * dw_ * 3).enumerate() {
+            let wx = &wx;
+            s.spawn(move || {
+                for (ly, trow) in chunk.chunks_mut(dw_ * 3).enumerate() {
+                    let y = c * rows + ly;
+                    let row = &src[y * sw_..(y + 1) * sw_];
+                    for (x, (first, ws)) in wx.iter().enumerate() {
+                        let (mut r, mut g, mut b) = (0f32, 0f32, 0f32);
+                        for (k, w) in ws.iter().enumerate() {
+                            let p = row[first + k];
+                            r += ((p >> 16) & 0xFF) as f32 * w;
+                            g += ((p >> 8) & 0xFF) as f32 * w;
+                            b += (p & 0xFF) as f32 * w;
+                        }
+                        trow[x * 3] = r;
+                        trow[x * 3 + 1] = g;
+                        trow[x * 3 + 2] = b;
+                    }
+                }
+            });
         }
-    }
+    });
     let mut out = vec![0u32; dw_ * dh_];
-    for (y, (first, ws)) in wy.iter().enumerate() {
-        for x in 0..dw_ {
-            let (mut r, mut g, mut b) = (0f32, 0f32, 0f32);
-            for (k, w) in ws.iter().enumerate() {
-                let o = ((first + k) * dw_ + x) * 3;
-                r += tmp[o] * w;
-                g += tmp[o + 1] * w;
-                b += tmp[o + 2] * w;
-            }
-            let c = |v: f32| (v + 0.5).clamp(0.0, 255.0) as u32;
-            out[y * dw_ + x] = 0xFF00_0000 | (c(r) << 16) | (c(g) << 8) | c(b);
+    let rows = dh_.div_ceil(threads).max(1);
+    std::thread::scope(|s| {
+        for (c, chunk) in out.chunks_mut(rows * dw_).enumerate() {
+            let (wy, tmp) = (&wy, &tmp);
+            s.spawn(move || {
+                for (ly, orow) in chunk.chunks_mut(dw_).enumerate() {
+                    let (first, ws) = &wy[c * rows + ly];
+                    for (x, o) in orow.iter_mut().enumerate() {
+                        let (mut r, mut g, mut b) = (0f32, 0f32, 0f32);
+                        for (k, w) in ws.iter().enumerate() {
+                            let i = ((first + k) * dw_ + x) * 3;
+                            r += tmp[i] * w;
+                            g += tmp[i + 1] * w;
+                            b += tmp[i + 2] * w;
+                        }
+                        let c = |v: f32| (v + 0.5).clamp(0.0, 255.0) as u32;
+                        *o = 0xFF00_0000 | (c(r) << 16) | (c(g) << 8) | c(b);
+                    }
+                }
+            });
         }
-    }
+    });
     out
 }
 

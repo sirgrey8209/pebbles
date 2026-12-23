@@ -1836,6 +1836,7 @@ impl EditorApp {
             out_w,
             out_h,
             annots: self.doc.annots.clone(),
+            fps: None,
         };
         let job = export::start(plan, self.egui_ctx.clone());
         if let Some(v) = &mut self.video {
